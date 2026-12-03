@@ -3,8 +3,10 @@ JSON import/export for qSNOW objects as flakes.
 
 All qSNOW objects support exporting as .flake files, which is a serialized qSNOW configuration
 file containing all relevant attributes and information used to 1:1 regenerate the qSNOW object.
+The flakes are human-readable JSON files with the intent that the flakes can be readily ingested
+by other tooling or pipelines can without any dependency on qSNOW itself.
 
-The qSNOW serialization library supports round-tripping (1:1 import-export) of
+The qSNOW serialization library supports round-tripping (~1:~1 import-export) of
 `Chip`, `QuiltedChip`, `LogicalTile` (and code subclasses like `SCTile`),
 `ProfilingExp`, and the generic `Experiment` through JSON files (.flake) files,
 capturing everything needed to rebuild the object with the exact same setup:
@@ -20,23 +22,6 @@ capturing everything needed to rebuild the object with the exact same setup:
     export_flake(chip, "somewhere/else.flake")  # explicit path still works, but will not use default naming scheme
 
 Notes:
-  - Chip qubit statuses/types are not stored directly; they are re-derived by
-    re-placing each tile via `chip.add_tile()`, which is how they were set
-    originally.
-  - Tile circuits are stored as Stim program text from `tile.base_circuit`
-    (initial shift already baked in), so the spec's callables (`generator`,
-    `initial_shift_fn`) are not serialized.
-  - Every object's `Tag` (name/desc/metadata) round-trips; tiles additionally
-    carry a `TileSpec` which contains tile-specific information. Specifically,
-    the arguements to the generator/generation function that produced the underlying
-    tile are passed here and used to regenerate the flake upon import.
-  - Chips carry a `ChipSpec`: the `NoiseDistribution` that produced the site rates
-    (stored as its `as_dict()` record: name, parameters, seed), the coupler derivation
-    mode, and (v5/v6) the coupler distribution plus the correlation it was applied
-    with, None while the couplers are derived or hand-set. Before v4 the first two
-    lived in `tag.metadata`; the v3->v4 migration lifts them out. v6 replaced the
-    name-and-dict record with distribution objects (same flat shape on disk); v7
-    renamed the "derived contour" record to "normal contour" to match `NormalContour`.
   - Ruleset injection rules are fully serialized and restored on every tile type,
     code subclasses included. Custom triggers/filters/sources (beyond the built-in
     defaults) hold arbitrary callables and cannot be serialized; a warning is
@@ -630,7 +615,7 @@ def results_to_dict(exp: Experiment, path: Optional[Union[str, Path]] = None) ->
         "run_config": exp.config,
         "results": {
             _coord_to_key(loc) if isinstance(loc, tuple) else str(loc): r
-            for loc, r in exp.results.items()
+            for loc, r in sorted(exp.results.items(), key=lambda r: r[0])
         },
     }
 

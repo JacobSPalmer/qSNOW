@@ -24,7 +24,7 @@ from qsnow.visualize import (
 
 logger = logging.getLogger(__name__)
 
-
+# TODO - rename and refactor the subdirectory listings for this, game is sort of outdated reference to past implementation plans atp
 @dataclass
 class ProfilingExp(Experiment):
     chip: Chip
@@ -39,6 +39,10 @@ class ProfilingExp(Experiment):
         super().__init__()
         if not self.profile:
             self.profile = self._generate_profile(self.chip, self.tile)
+
+    #TODO (qol - low) make this more concise/informative
+    def _default_progress_title(self) -> str:
+        return f"Profiling - Tile({self.tile.spec.generator_args})"
 
     # ------------------------------------------------------------------
     # Profile generation

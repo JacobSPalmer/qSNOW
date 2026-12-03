@@ -657,3 +657,21 @@ class Chip(Grid):
         )
         sub.spec.coupler_mode = self.spec.coupler_mode
         return sub
+
+    def transposed(self) -> Chip:
+        """
+        A new chip flipped over its main diagonal: `(x, y) -> (y, x)`, carrying with it the qubit and
+        coupler rates. This is essentially the equivalent of turning a chip over, and rotating it by 180 degrees. 
+
+        Like with cut, tiles are not carried over.
+        """
+        def flip(c: Coord) -> Coord:
+            return (c[1], c[0])
+
+        out = Chip(self.unit_dims[1], self.unit_dims[0], lattice=self.lattice)
+        out.set_noise_map({flip(c): n for c, n in self.noise_map.items()})
+        out.set_coupler_noise_map(
+            {(flip(a), flip(b)): n for (a, b), n in self.coupler_map.items()}
+        )
+        out.spec.coupler_mode = self.spec.coupler_mode
+        return out

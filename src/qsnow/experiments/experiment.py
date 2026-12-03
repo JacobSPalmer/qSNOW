@@ -63,8 +63,10 @@ class Experiment:
                 with prog.phase("Sampling circuits", total=shots) as ph:
                     ...  # ph.advance(n) from a callback
         """
+        # TODO (qol - small) - there should be some optional method that allows for inidivdual exps to add a customized progress title (like Profiling(chip=quilt, tile(d=3, task=mem_z)) yada yada).
+        progress_title = title or self._default_progress_title()
         return PhasedProgress(
-            title or f"Experiment: {type(self).__name__}", phases=phases, **kwargs
+            f"Exp: {progress_title}", phases=phases, **kwargs
         )
 
     def run(self, *args, **kwargs) -> Dict:
@@ -151,6 +153,9 @@ class Experiment:
         in order to expose the underlying chip noise model to the visualization module.
         """
         raise NotImplementedError(f"{type(self).__name__} does not implement show().")
+
+    def _default_progress_title(self) -> str:
+        return type(self).__name__
 
 
 @dataclass(frozen=True)

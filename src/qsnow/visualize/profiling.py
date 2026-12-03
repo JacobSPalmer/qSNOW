@@ -16,6 +16,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from datetime import timedelta
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -25,6 +26,7 @@ from typing import (
     Optional,
     Tuple,
     Union,
+    TypeAlias
 )
 
 import numpy as np
@@ -128,7 +130,6 @@ def _data_dir(directory: Optional[PathLike]) -> Iterator[None]:
     finally:
         serialize.set_data_dir(previous)
 
-
 @dataclass(frozen=True)
 class ProfileRun:
     """One distance's profiling sweep: the experiment setup plus its results flake."""
@@ -199,6 +200,7 @@ class ProfileRun:
         """Spread of this run's LERs. `ratio` is `inf` when some placement saw no errors."""
         lers = self.lers
         lo, hi = float(lers.min()), float(lers.max())
+        runtime = self.results.run_config['stats']['runtime']
         return {
             "n": float(lers.size),
             "min": lo,
@@ -209,6 +211,7 @@ class ProfileRun:
             # stdev is undefined for a single sample; report 0 rather than raising
             "stdev": float(lers.std(ddof=1)) if lers.size > 1 else 0.0,
             "zeros": float(np.count_nonzero(lers == 0)),
+            "runtime": float(runtime.get('generation', 0)) + float(runtime.get('sampling', 0)) + float(runtime.get('topup', 0))
         }
 
     # ------------------------------------------------------------------
@@ -254,11 +257,12 @@ class ProfileRun:
             return export_html(self.chip, path, **kwargs)
         return export_html(self.experiment, path, results=self.results, **kwargs)
 
+ProfileRunSet: TypeAlias = Dict[int, ProfileRun]
 
 def load_profile_runs(
     distances: Sequence[int] = _DEFAULT_DISTANCES,
     directory: Optional[PathLike] = None,
-) -> Dict[int, ProfileRun]:
+) -> ProfileRunSet:
     """Load the latest experiment/results flake pair for each distance in `distances`.
 
     `directory` temporarily overrides the serialize data root; omit it to read from
@@ -620,6 +624,7 @@ def _print_run_stats(run: ProfileRun) -> None:
         f"\t pdif= {s['ratio']:.5g};"
         f"\t mean={s['mean']:.5f};"
         f"\t dev={s['stdev']:.5f}"
+        f"\t time={str(timedelta(seconds=int(s['runtime'])))}"
     )
 
 
@@ -637,6 +642,8 @@ def ler_cdf(
     distances: Sequence[int] = _DEFAULT_DISTANCES,
     directory: Optional[PathLike] = None,
     *,
+    result_set: Optional[ProfileRunSet] = None,
+    limits: tuple[float | None, float | None] = (None, None),
     whisker: bool = True,
     band: bool = True,
     band_alpha: float = _BAND_ALPHA,
@@ -644,11 +651,13 @@ def ler_cdf(
     box_scale: float = 1.0,
     box_linewidth: Optional[float] = None,
     figsize: Optional[Tuple[float, float]] = None,
+    figtext: Optional[str] = None,
     baseline_dir: Optional[PathLike] = None,
+    baseline_set: Optional[ProfileRunSet] = None,
+    baseline_alpha: float = _BASELINE_STEP_ALPHA,
     labels: Optional[Tuple[str, str]] = None,
     legend_loc: str = "best",
     key_loc: Optional[str] = None,
-    baseline_alpha: float = _BASELINE_STEP_ALPHA,
     title: bool = True,
     add_title: str = "",
     dpi: Optional[int] = None,
@@ -658,6 +667,8 @@ def ler_cdf(
 ) -> Optional[Figure]:
     """Cumulative distribution of LER across every tile placement, one step per distance.
 
+    `directory` specifies either the directory to pull flakes from or the profile run set
+    containing a dictionary of ProfileRuns keyed by distance.
     `whisker` adds a horizontal boxplot of the same data beneath the CDF.
     `band` shades, in each distance's colour, the envelope of the profiled sweep's
     per-placement 95% Wilson intervals (`ProfileRun.ler_intervals`): the ECDF of every
@@ -699,10 +710,19 @@ def ler_cdf(
     """
     import matplotlib.pyplot as plt
 
-    runs = load_profile_runs(distances, directory)
-    baseline = load_profile_runs(distances, baseline_dir) if baseline_dir else None
+    if result_set:
+        runs = result_set
+        distances = list(runs.keys())
+    else:
+        runs = load_profile_runs(distances, directory)
+    
+    if baseline_set:
+        baseline = baseline_set
+    else:
+        baseline = load_profile_runs(distances, baseline_dir) if baseline_dir else None
 
     paired = baseline is not None
+
     if whisker:
         default_size, height_ratios = _whisker_layout(paired, box_scale)
         fig, (ax_cdf, ax_box) = plt.subplots(
@@ -728,7 +748,7 @@ def ler_cdf(
         if band:
             _draw_band(ax_cdf, run, color, band_alpha)
 
-        if baseline is not None:
+        if baseline is not None and baseline.get(d) is not None:
             bx, by = _ecdf(baseline[d].lers)
             ax_cdf.step(
                 bx,
@@ -742,7 +762,7 @@ def ler_cdf(
         # both panels are drawn from the same `color`, so they cannot drift apart
         if ax_box is not None:
             position = i + 1
-            if baseline is not None:
+            if baseline is not None and baseline.get(d) is not None:
                 _draw_box(
                     ax_box,
                     baseline[d].lers,
@@ -790,19 +810,22 @@ def ler_cdf(
                 add_title,
             )
         )
+    elif add_title:
+        ax_cdf.set_title(
+            add_title
+        )
     ax_cdf.set_ylabel("Cumulative Distribution Probability")
     ax_cdf.set_yticks([0.0, 0.5, 1.0])
     ax_cdf.set_yticks([0.25, 0.75], minor=True)
     ax_cdf.set_xscale("log")
     ax_cdf.set_ylim(0.0, 1.0)
+    ax_cdf.set_xlim(left = limits[0], right = limits[1])
     distance_legend = ax_cdf.legend(loc=legend_loc, framealpha=0.5)
     ax_cdf.grid(which="both", axis="y")
     ax_cdf.grid(which="major", axis="x")
 
     if ax_box is not None:
         ax_box.set_xscale("log")
-        # the boxes are drawn one call at a time above, so `tick_labels=` is not
-        # available - label each distance's row (or pair of rows) explicitly
         ax_box.set_yticks(range(1, len(distances) + 1), [str(d) for d in distances])
         ax_box.set_ylim(0.4, len(distances) + 0.6)
         ax_box.set_ylabel("Distance")
@@ -810,10 +833,11 @@ def ler_cdf(
     else:
         ax_cdf.set_xlabel("Logical Error Rate")
 
+    if figtext:
+        plt.figtext(x=.5, y=-0.1, s=figtext, wrap = True, horizontalalignment='center')
+
     fig.tight_layout()
 
-    # after `tight_layout`: stacking the key measures the distance legend, and a
-    # measurement taken against the pre-layout axes would leave the pair misaligned
     if baseline is not None:
         _add_convention_legends(
             ax_cdf,
