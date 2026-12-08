@@ -34,6 +34,7 @@ __all__ = [
     "median_ler_frame",
     "runtime_frame",
     "scaling_summary",
+    "series_frames",
     "step_suppression",
     "try_lambda_fit",
 ]
@@ -132,7 +133,7 @@ def try_lambda_fit(
     return lambda_fit(frame, confidence)
 
 
-def _series_frames(
+def series_frames(
     series: Mapping[SeriesKey, ProfileRunSet], reference: Optional[ProfileRunSet]
 ) -> Dict[Optional[SeriesKey], pd.DataFrame]:
     """`median_ler_frame` of every run set, keyed as in `series`, with `reference` last under `None`."""
@@ -165,7 +166,7 @@ def scaling_summary(
     no-error end NaN for its step Λ.
     """
     rows = []
-    for key, frame in _series_frames(series, reference).items():
+    for key, frame in series_frames(series, reference).items():
         runs = reference if key is None else series[key]
         steps = step_suppression(frame)
         fit = try_lambda_fit(frame, confidence)

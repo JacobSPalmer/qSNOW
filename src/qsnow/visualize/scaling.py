@@ -21,14 +21,15 @@ import numpy as np
 
 from qsnow.experiments.profiling.analysis import (
     SeriesKey,
-    _series_frames,
     runtime_frame,
+    series_frames,
     step_suppression,
     try_lambda_fit,
 )
 from qsnow.experiments.profiling.runs import RUNTIME_PHASES, ProfileRun, ProfileRunSet
+from qsnow.helpers.paths import PathLike
 
-from ._figures import PathLike, finish_figure
+from ._figures import finish_figure
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
@@ -247,7 +248,7 @@ def median_ler_plot(
     from matplotlib.lines import Line2D
 
     colors, styles = _encodings(series)
-    curves = _series_frames(series, reference)
+    curves = series_frames(series, reference)
     small = _legend_points()
 
     fig, ax = plt.subplots(figsize=figsize or (10, 7.5), dpi=dpi)
@@ -385,7 +386,7 @@ def lambda_step_plot(
     colors, styles = _encodings(series)
     steps = {
         key: s
-        for key, df in _series_frames(series, reference).items()
+        for key, df in series_frames(series, reference).items()
         if (s := step_suppression(df))
     }
     values = [v for s in steps.values() for v in s.values() if math.isfinite(v)]
@@ -511,7 +512,7 @@ def lambda_fit_plot(
 
     colors, styles = _encodings(series)
     hatches = {s: _HATCHES[i % len(_HATCHES)] for i, s in enumerate(styles)}
-    frames = _series_frames(series, reference)
+    frames = series_frames(series, reference)
     if reference is not None:
         frames = {None: frames.pop(None), **frames}
     top_d = max(df["distance"].max() for df in frames.values())

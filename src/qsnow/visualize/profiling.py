@@ -24,9 +24,10 @@ from qsnow.experiments.profiling.runs import (
     ProfileRunSet,
     load_profile_runs,
 )
+from qsnow.helpers.paths import PathLike
 
 from ._captions import chip_headline, figure_title, noise_model_name
-from ._figures import PathLike, finish_figure
+from ._figures import finish_figure
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure

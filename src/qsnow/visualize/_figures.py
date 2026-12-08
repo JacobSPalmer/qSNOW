@@ -10,7 +10,7 @@ from qsnow.helpers.paths import PathLike
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
-__all__ = ["PathLike", "finish_figure"]
+__all__ = ["finish_figure"]
 
 
 def finish_figure(

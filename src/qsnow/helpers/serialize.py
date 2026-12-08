@@ -66,9 +66,6 @@ from qsnow.interface.models import ChipSpec, Coord, CouplerKey, Tag, TileSpec
 from qsnow.interface.noise import NoiseDistribution
 from qsnow.interface.quilt import QuiltedChip
 from qsnow.interface.rules import (
-    _DEFAULT_FILTERS,
-    _DEFAULT_SOURCES,
-    _DEFAULT_TRIGGERS,
     ChannelRule,
     InjectionRule,
     Ruleset,
@@ -143,17 +140,10 @@ def _key_to_coupler(key: str) -> CouplerKey:
 
 
 def ruleset_to_dict(ruleset: Ruleset) -> Dict:
-    default_triggers = {t.name for t in _DEFAULT_TRIGGERS}
-    default_filters = {f.name for f in _DEFAULT_FILTERS}
-    default_sources = {s.name for s in _DEFAULT_SOURCES}
-    custom = (
-        (set(ruleset._triggers) - default_triggers)
-        | (set(ruleset._filters) - default_filters)
-        | (set(ruleset._sources) - default_sources)
-    )
+    custom = ruleset.custom_names()
     if custom:
         warn(
-            f"Ruleset contains custom triggers/filters/sources {sorted(custom)} which hold callables "
+            f"Ruleset contains custom triggers/filters/sources {custom} which hold callables "
             f"and cannot be serialized. They must be re-registered manually after import.",
             stacklevel=2,
         )

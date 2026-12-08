@@ -391,6 +391,17 @@ class Ruleset:
         self._triggers: Dict[str, Trigger] = {t.name: t for t in _DEFAULT_TRIGGERS}
         self._sources: Dict[str, Source] = {s.name: s for s in _DEFAULT_SOURCES}
 
+    def custom_names(self) -> List[str]:
+        """Names of the triggers, filters and sources registered beyond the built-ins.
+
+        These hold arbitrary callables, so a serialized ruleset cannot carry them.
+        """
+        return sorted(
+            (self._triggers.keys() - {t.name for t in _DEFAULT_TRIGGERS})
+            | (self._filters.keys() - {f.name for f in _DEFAULT_FILTERS})
+            | (self._sources.keys() - {s.name for s in _DEFAULT_SOURCES})
+        )
+
     # ------------------------------------------------------------------
     # Triggers
     # ------------------------------------------------------------------
