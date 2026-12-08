@@ -124,11 +124,11 @@ class Chip(Grid):
         self._quilt: Optional[Chip] = None
 
         if noise_map:
-            self.set_noise_map(noise_map)
+            self._write_site_rates(noise_map)
             # A whole-landscape assignment, so couplers follow their endpoints unless the
-            # caller supplies their own below. Derived without clearing the spec's coupler
-            # record: a caller passing a spec and a coupler map together (copy, import)
-            # is asserting they agree.
+            # caller supplies their own below. Written without clearing the spec's
+            # records: a caller passing a spec with rate maps (copy, import) is asserting
+            # they agree.
             self._derive_coupler_rates(self.spec.coupler_mode)
         if coupler_map:
             self._write_coupler_rates(coupler_map)
@@ -236,9 +236,22 @@ class Chip(Grid):
     # Noise manipulation
     # ------------------------------------------------------------------
     def set_noise_map(self, noise_map: Dict[Coord, NoiseProfile] | Dict[Coord, float]):
-        """Assign qubit rates directly, overriding whatever they were derived from."""
+        """Assign qubit rates directly, overriding whatever they were derived from.
+
+        The chip no longer matches its recorded recipe, so `spec.noise_model` is
+        cleared.
+        """
+        self._write_site_rates(noise_map)
+        self._clear_noise_model()
+
+    def _write_site_rates(
+        self, noise_map: Dict[Coord, NoiseProfile] | Dict[Coord, float]
+    ) -> None:
         for c, n in noise_map.items():
             self.loc(c).noise = as_profile(n)
+
+    def _clear_noise_model(self) -> None:
+        self.spec.noise_model = None
 
     def _write_coupler_rates(
         self, coupler_map: Dict[CouplerKey, NoiseProfile] | Dict[CouplerKey, float]

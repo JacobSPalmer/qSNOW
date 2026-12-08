@@ -269,6 +269,16 @@ class TestRecipesOnTheQuiltReachTheModules:
         quilt = QuiltedChip({(0, 0): own, (10, 0): Chip(5, 5)})
         quilt.generate_noise(RandomGaussian(0.02, 0.002, seed=3))
         assert all(m.spec.noise_model is None for m in quilt.modules)
+        assert quilt.spec.noise_model == RandomGaussian(0.02, 0.002, seed=3)
+
+    def test_a_hand_set_quilt_map_clears_every_landscape_record(self):
+        own = Chip(5, 5)
+        own.generate_noise(RandomGaussian(0.01, 0.002, seed=1))
+        quilt = QuiltedChip({(0, 0): own, (10, 0): Chip(5, 5)})
+        quilt.generate_noise(RandomGaussian(0.02, 0.002, seed=3))
+        quilt.set_noise_map({(2, 2): 0.03})
+        assert quilt.spec.noise_model is None
+        assert all(m.spec.noise_model is None for m in quilt.modules)
 
     def test_a_quilt_coupler_landscape_clears_each_module_coupler_model(self):
         own = Chip(5, 5)

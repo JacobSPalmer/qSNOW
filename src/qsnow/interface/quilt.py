@@ -263,12 +263,10 @@ class QuiltedChip(Chip):
     # Recipes run on the quilt supersede the modules' own
     # ------------------------------------------------------------------
 
-    def generate_noise(
-        self, dist: NoiseDistribution, seed: Optional[int] = None
-    ) -> None:
-        super().generate_noise(dist, seed)
+    def _clear_noise_model(self) -> None:
+        super()._clear_noise_model()
         for module in self._modules.values():
-            module.spec.noise_model = None
+            module._clear_noise_model()
 
     def _derive_coupler_rates(self, mode: CouplerMode) -> None:
         super()._derive_coupler_rates(mode)

@@ -595,6 +595,17 @@ class TestCouplerNoise:
 
         assert chip.coupler((0, 0), (1, 1)).noise.p == 0.2
 
+    def test_set_noise_map_clears_the_recorded_recipe(self, chip: Chip):
+        """A hand-edited landscape no longer matches its recipe, so a saved chip must
+        not claim it."""
+        chip.generate_gaussian_noise(0.01, 0.002, seed=7)
+        chip.set_noise_map({(0, 0): 0.05})
+        assert chip.spec.noise_model is None
+
+    def test_copy_keeps_the_recorded_recipe(self, chip: Chip):
+        chip.generate_gaussian_noise(0.01, 0.002, seed=7)
+        assert chip.copy().spec.noise_model == chip.spec.noise_model
+
     def test_copy_preserves_couplers(self, chip: Chip):
         chip.generate_uniform_noise(0.01)
         chip.coupler((0, 0), (1, 1)).noise.p = 0.2
