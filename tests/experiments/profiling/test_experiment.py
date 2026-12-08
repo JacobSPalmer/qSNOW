@@ -221,7 +221,7 @@ class TestShowAcceptsEitherResultsShape:
     def test_html_export_accepts_the_dict_run_returns(
         self, tmp_path, chip, logical_tile
     ):
-        from qsnow.visualize.interactive import export_profiling
+        from qsnow.visualize.export import export_profiling
 
         exp = ProfilingExp(chip=chip, tile=logical_tile)
         exp.results = {loc: {"ler": 0.01} for loc in exp.profile}

@@ -239,9 +239,9 @@ class ProfileRun:
 
         Mirrors `show()`: the experiment's view by default, the chip's with `chip_only`.
         Extra keyword arguments (`styles`, `title`, `label`, `include_plotlyjs`) are
-        forwarded to `qsnow.visualize.interactive.export_html`.
+        forwarded to `qsnow.visualize.export.export_html`.
         """
-        from qsnow.visualize.interactive import export_html
+        from qsnow.visualize.export import export_html
 
         if chip_only:
             return export_html(self.chip, path, **kwargs)
