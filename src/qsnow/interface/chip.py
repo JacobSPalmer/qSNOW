@@ -470,8 +470,8 @@ class Chip(Grid):
         The single home of the placement constraints, in the order they are checked:
         the chip is not a module of a quilt; the origin is a lattice site; every tile
         qubit lands on a lattice site; the footprint is unoccupied; the footprint is in
-        bounds; every tile qubit lands on a qubit of the chip (which a chip with holes,
-        such as a quilt, may lack inside its bounds).
+        bounds; every site of the footprint, buffer included, is a qubit of the chip
+        (which a chip with holes, such as a quilt, may lack inside its bounds).
         `is_valid_tile_placement`, `add_tile`, and `LogicalTile.shift_by` all decide
         through here, so a new constraint is added once.
 
@@ -528,10 +528,11 @@ class Chip(Grid):
                 fatal=False,
             )
 
-        if any(c not in self._qubits for c in self._landing_coords(tile, origin)):
+        if not self._footprint_on_qubits(footprint):
             return PlacementRejection(
-                f"Invalid tile placement. Placement at {origin} puts qubits where the "
-                "chip has none, such as a hole between the modules of a quilt.",
+                f"Invalid tile placement. The footprint ({origin} x {bound}), buffer "
+                "included, covers sites where the chip has no qubit, such as a hole "
+                "between the modules of a quilt.",
                 fatal=False,
             )
 
@@ -579,6 +580,14 @@ class Chip(Grid):
         if ignoring is None:
             return self.is_empty_region(origin, bound)
         return self.is_empty_region_subset(origin, bound, *ignoring)
+
+    def _footprint_on_qubits(self, footprint: Tuple[Coord, Coord]) -> bool:
+        """Whether every lattice site in `footprint` holds a qubit of this chip."""
+        (ox, oy), (bx, by) = footprint
+        return all(
+            (ox + x, oy + y) in self._qubits
+            for x, y in self.lattice.positions(int(bx - ox) + 1, int(by - oy) + 1)
+        )
 
     def _validate_chip_bounds(self, footprint: Tuple[Coord, Coord]) -> bool:
         origin, bound = footprint

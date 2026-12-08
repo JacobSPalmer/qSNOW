@@ -569,7 +569,7 @@ def quilt_to_dict(quilt: QuiltedChip) -> Dict:
         "spec": chip_spec_to_dict(quilt.spec),
         "lattice": quilt.lattice.name,
         "modules": {
-            _coord_to_key(c): chip_to_dict(ch) for c, ch in quilt.modules.items()
+            _coord_to_key(c): chip_to_dict(ch) for c, ch in quilt.module_map.items()
         },
         "seams": {_coupler_to_key(ends): n.p for ends, n in quilt.seam_map.items()},
         "tiles": [tile_to_dict(t) for t in quilt.tiles],

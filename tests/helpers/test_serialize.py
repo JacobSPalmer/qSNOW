@@ -172,9 +172,9 @@ class TestQuiltRoundTrip:
         restored = from_dict(to_dict(quilt))
 
         assert isinstance(restored, QuiltedChip)
-        assert list(restored.modules) == [(0, 0), (10, 0)]
-        assert all(type(o[0]) is int for o in restored.modules)
-        assert [m.unit_dims for m in restored.modules.values()] == [(5, 5), (5, 5)]
+        assert list(restored.module_map) == [(0, 0), (10, 0)]
+        assert all(type(o[0]) is int for o in restored.module_map)
+        assert [m.unit_dims for m in restored.modules] == [(5, 5), (5, 5)]
         assert restored.lattice == quilt.lattice
         assert _rates(restored) == _rates(quilt)
         assert restored.seam_map == quilt.seam_map
@@ -195,9 +195,9 @@ class TestQuiltRoundTrip:
         assert {c: (q.status, q.type) for c, q in restored.grid.items()} == {
             c: (q.status, q.type) for c, q in quilt.grid.items()
         }
-        for offset, module in restored.modules.items():
+        for offset, module in restored.module_map.items():
             assert [q.status for q in module.qubits] == [
-                q.status for q in quilt.modules[offset].qubits
+                q.status for q in quilt.module_map[offset].qubits
             ]
 
     def test_placed_tile_circuit_matches_after_reimport(self, quilt):
@@ -209,12 +209,12 @@ class TestQuiltRoundTrip:
 
     def test_tag_and_spec_round_trip(self, quilt):
         quilt.tag.name = "two-module quilt"
-        quilt.modules[(10, 0)].tag.name = "right module"
+        quilt.module_map[(10, 0)].tag.name = "right module"
 
         restored = from_dict(to_dict(quilt))
 
         assert restored.tag.name == "two-module quilt"
-        assert restored.modules[(10, 0)].tag.name == "right module"
+        assert restored.module_map[(10, 0)].tag.name == "right module"
         assert restored.spec.noise_model == quilt.spec.noise_model
 
     def test_l_shaped_quilt_keeps_its_hole(self):
@@ -716,8 +716,8 @@ class TestFormatVersioning:
         quilt = import_flake(self.FIXTURES / "quilt_v0.10.0.flake")
 
         assert isinstance(quilt, QuiltedChip)
-        assert list(quilt.modules) == [(0, 0), (10, 0)]
-        assert quilt.modules[(10, 0)].tag.name == "right module"
+        assert list(quilt.module_map) == [(0, 0), (10, 0)]
+        assert quilt.module_map[(10, 0)].tag.name == "right module"
         assert quilt.coupler((9, 1), (10, 0)).noise.p == 0.05
         assert {c.noise.p for c in quilt.seam_couplers} == {0.02, 0.05}
         assert [t.origin for t in quilt.tiles] == [(8, 0)]

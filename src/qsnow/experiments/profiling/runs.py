@@ -51,27 +51,27 @@ DEFAULT_DISTANCES = (3, 5, 7, 9, 11, 13, 15, 17)
 RUNTIME_PHASES = ("generation", "sampling", "topup")
 
 
-def profile_label(prefix: str, distance: int, chip: Chip) -> str:
-    """Return the label a distance's flakes are saved under.
+def profile_label(label: str, distance: int, chip: Chip) -> str:
+    """Return the name a distance's flakes are saved under.
 
     Args:
-        prefix: The sweep's name; empty for none.
+        label: The sweep's label, as given to `ProfilingExp.sweep`; empty for none.
         distance: The code distance of this run.
-        chip: The chip the sweep runs on; its size is part of the label.
+        chip: The chip the sweep runs on; its size is part of the name.
 
     Returns:
-        `[<prefix>_]d<distance>_<L>x<H>`.
+        `[<label>_]d<distance>_<L>x<H>`.
     """
     stem = f"d{distance}_{chip.unit_dims[0]}x{chip.unit_dims[1]}"
-    return f"{prefix}_{stem}" if prefix else stem
+    return f"{label}_{stem}" if label else stem
 
 
 def _sweep_of(path: Path, distance: int) -> Optional[Tuple[str, str]]:
-    """Return `(prefix, sweep)` for an experiment flake of `distance`, else None.
+    """Return `(label, sweep)` for an experiment flake of `distance`, else None.
 
-    A sweep's flakes are `experiment_<label>_<timestamp>.flake`, with the label laid out
+    A sweep's flakes are `experiment_<name>_<timestamp>.flake`, with the name laid out
     as `profile_label` writes it, optionally followed by more `_`-separated text.
-    `sweep` is the label with its distance blanked out (`Quilt_d*_30x30`), which is
+    `sweep` is the name with its distance blanked out (`Quilt_d*_30x30`), which is
     what the flakes of one sweep share across distances. Requiring the chip size right
     after the distance keeps `pilot_d3_x_d5_30x30` from reading as a d3 flake.
     """
@@ -82,14 +82,14 @@ def _sweep_of(path: Path, distance: int) -> Optional[Tuple[str, str]]:
     if stamped is None:
         return None
     match = re.fullmatch(
-        rf"experiment_(?:(?P<prefix>.+?)_)?d{distance}(?:_(?P<rest>\d+x\d+.*?))?",
+        rf"experiment_(?:(?P<label>.+?)_)?d{distance}(?:_(?P<rest>\d+x\d+.*?))?",
         stamped[0],
     )
     if match is None:
         return None
-    prefix, rest = match["prefix"] or "", match["rest"]
-    sweep = (f"{prefix}_" if prefix else "") + "d*" + (f"_{rest}" if rest else "")
-    return prefix, sweep
+    label, rest = match["label"] or "", match["rest"]
+    sweep = (f"{label}_" if label else "") + "d*" + (f"_{rest}" if rest else "")
+    return label, sweep
 
 
 def _sweep_flakes(

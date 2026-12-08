@@ -27,7 +27,7 @@ from .models import (
 )
 from .noise import NoiseDistribution
 
-__all__ = ["QuiltedChip", "rank_by_mean_rate", "shuffled"]
+__all__ = ["QuiltedChip", "rank_at_random", "rank_by_mean_rate"]
 
 T = TypeVar("T")
 
@@ -66,7 +66,7 @@ class QuiltedChip(Chip):
     """
     A chip stitched together from smaller chips ("modules"), used like any `Chip`.
 
-    `modules` maps each module's offset to the module. Offsets are coordinates, the
+    `module_map` maps each module's offset to the module. Offsets are coordinates, the
     same units as tile locations, and like a tile origin each must be a lattice site.
     Modules are expected to abut so that neighbouring modules link directly through
     couplers. Each module keeps its own frame and can still be edited on its own: the
@@ -98,14 +98,14 @@ class QuiltedChip(Chip):
             ceil((max(b[axis] for b in bounds) + 1) / lattice.pitch) for axis in (0, 1)
         )
         super().__init__(length, height, tag=tag, spec=spec, lattice=lattice)
-        for module in self.modules.values():
+        for module in self._modules.values():
             module._quilt = self
         self.derive_seam_noise(self.spec.coupler_mode)
 
     @classmethod
     def from_grid(
         cls,
-        chiplets: Sequence[Chip],
+        modules: Sequence[Chip],
         columns: int,
         rows: int,
         *,
@@ -113,15 +113,15 @@ class QuiltedChip(Chip):
         seam_correlation: Optional[float] = None,
         tag: Optional[Tag] = None,
     ) -> QuiltedChip:
-        """Build a `columns x rows` quilt of equal-sized `chiplets`, laid edge to edge.
+        """Build a `columns x rows` quilt of equal-sized `modules`, laid edge to edge.
 
-        The chiplets fill the grid in order, each column bottom to top before the next
-        column to its right, so the order of `chiplets` decides which lands where. The
-        quilt stitches copies, so one pool of chiplets can build several quilts (say,
-        ranked and shuffled) that never share state.
+        The modules fill the grid in order, each column bottom to top before the next
+        column to its right, so the order of `modules` decides which lands where. The
+        quilt stitches copies, so one pool of chips can build several quilts (say,
+        ranked and in random order) that never share state.
 
         Args:
-            chiplets: Exactly `columns * rows` chips of one size.
+            modules: Exactly `columns * rows` chips of one size.
             columns: Modules across.
             rows: Modules down.
             seam_distribution: The distribution the seam rates are drawn from (see
@@ -138,25 +138,25 @@ class QuiltedChip(Chip):
         """
         if columns < 1 or rows < 1:
             raise ValueError(f"A grid needs at least one column and row; given {columns}x{rows}.")
-        if len(chiplets) != columns * rows:
+        if len(modules) != columns * rows:
             raise ValueError(
-                f"A {columns}x{rows} grid holds {columns * rows} chiplets; "
-                f"got {len(chiplets)}."
+                f"A {columns}x{rows} grid holds {columns * rows} modules; "
+                f"got {len(modules)}."
             )
-        if len({c.unit_dims for c in chiplets}) > 1:
+        if len({c.unit_dims for c in modules}) > 1:
             raise ValueError(
                 "Chiplets in a grid must all be the same size; got "
-                f"{sorted({c.unit_dims for c in chiplets})}."
+                f"{sorted({c.unit_dims for c in modules})}."
             )
-        step_x, step_y = chiplets[0].length, chiplets[0].height
+        step_x, step_y = modules[0].length, modules[0].height
         offsets = [(x * step_x, y * step_y) for x in range(columns) for y in range(rows)]
-        quilt = cls(dict(zip(offsets, (c.copy() for c in chiplets))), tag=tag)
+        quilt = cls(dict(zip(offsets, (c.copy() for c in modules))), tag=tag)
         if seam_distribution is not None:
             quilt.generate_seam_noise(seam_distribution, correlation=seam_correlation)
         return quilt
 
     def _fill_lattice(self) -> None:
-        for (dx, dy), module in self.modules.items():
+        for (dx, dy), module in self._modules.items():
             for (x, y), qubit in module.grid.items():
                 coord = (x + dx, y + dy)
                 self._qubits[coord] = _StitchedQubit(coord, qubit)
@@ -187,20 +187,20 @@ class QuiltedChip(Chip):
             raise KeyError(f"No module owns coordinate {coord}.") from None
 
     @property
-    def modules(self) -> Mapping[Coord, Chip]:
+    def modules(self) -> List[Chip]:
+        """The modules, in the order they were given to the quilt."""
+        return list(self._modules.values())
+
+    @property
+    def module_map(self) -> Mapping[Coord, Chip]:
         """Each module keyed by its offset; read-only, as the quilt is built from it."""
         return MappingProxyType(self._modules)
 
     def module_footprints(self) -> Dict[Coord, Tuple[Coord, Coord]]:
         """The `(origin, bound)` each module covers in the quilt, keyed by offset."""
         return {
-            offset: _module_footprint(offset, m) for offset, m in self.modules.items()
+            offset: _module_footprint(offset, m) for offset, m in self._modules.items()
         }
-
-    @property
-    def chiplets(self) -> List[Chip]:
-        """The modules as a list, in the order they were given to the quilt."""
-        return list(self.modules.values())
 
     @property
     def seam_couplers(self) -> List[Coupler]:
@@ -236,7 +236,7 @@ class QuiltedChip(Chip):
         stats = super().noise_stats()
         stats["seam"] = _rate_stats(self.seam_map.values())
         stats["module_coupler"] = _rate_stats(
-            n for m in self.modules.values() for n in m.coupler_map.values()
+            n for m in self._modules.values() for n in m.coupler_map.values()
         )
         return stats
 
@@ -317,7 +317,7 @@ def rank_by_mean_rate(chips: Sequence[Chip]) -> List[Chip]:
     return sorted(chips, key=lambda c: c.noise_stats()["qubit"]["mean"])
 
 
-def shuffled(items: Sequence[T], seed: Optional[int] = None) -> List[T]:
+def rank_at_random(items: Sequence[T], seed: Optional[int] = None) -> List[T]:
     """A copy of `items` in a random order that is reproducible for a given `seed`."""
     order = np.random.default_rng(seed).permutation(len(items))
     return [items[i] for i in order]

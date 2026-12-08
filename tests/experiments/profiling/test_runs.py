@@ -109,14 +109,14 @@ def _root(path):
         serialize.set_data_dir()
 
 
-def _sweep_into(root, prefix, ler, *, distance=3):
+def _sweep_into(root, label, ler, *, distance=3):
     """Save a one-placement profiling run under `root` as `ProfilingExp.sweep` names it."""
     exp = ProfilingExp(chip=Chip(10, 10), tile=SCTile(distance))
     exp.config["shots"] = 1_000
     exp.results = {
         exp.profile[0]: {"shots": 1_000, "errors": round(ler * 1_000), "ler": ler}
     }
-    name = profile_label(prefix, distance, exp.chip)
+    name = profile_label(label, distance, exp.chip)
     with _root(root):
         exp.save(label=name)
         exp.save_results(label=name)
@@ -304,10 +304,10 @@ class TestProfileRun:
 
 
 class TestProfileNames:
-    def test_label_names_the_prefix_distance_and_chip_size(self):
+    def test_label_names_the_sweep_distance_and_chip_size(self):
         assert profile_label("Quilt", 3, Chip(5, 4)) == "Quilt_d3_5x4"
 
-    def test_label_without_a_prefix_starts_at_the_distance(self):
+    def test_without_a_sweep_label_the_name_starts_at_the_distance(self):
         assert profile_label("", 7, Chip(5, 5)) == "d7_5x5"
 
 

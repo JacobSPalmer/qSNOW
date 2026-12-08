@@ -778,8 +778,8 @@ def module_style(quilt: QuiltedChip, desc: Optional[str] = None) -> Visualizatio
     from plotly.colors import qualitative
 
     palette = qualitative.Pastel
-    offset_of = {id(m): offset for offset, m in quilt.modules.items()}
-    fill = {offset: palette[i % len(palette)] for i, offset in enumerate(quilt.modules)}
+    offset_of = {id(m): offset for offset, m in quilt.module_map.items()}
+    fill = {offset: palette[i % len(palette)] for i, offset in enumerate(quilt.module_map)}
     seams = _seam_keys(quilt)
 
     def style_fn(qubit: Qubit) -> QubitStyle:

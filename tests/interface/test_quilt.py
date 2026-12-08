@@ -11,7 +11,7 @@ from qsnow.interface.noise import (
     SkewContour,
     Uniform,
 )
-from qsnow.interface.quilt import QuiltedChip, rank_by_mean_rate, shuffled
+from qsnow.interface.quilt import QuiltedChip, rank_by_mean_rate, rank_at_random
 
 
 @pytest.fixture
@@ -48,13 +48,13 @@ def test_seams_are_the_cross_module_edges_and_belong_to_no_module(quilt):
     }
     assert seams == crossing and seams
     assert all(a[0] == 9 and b[0] == 10 for a, b in seams)
-    for module in quilt.modules.values():
+    for module in quilt.modules:
         assert not seams & set(module.coupler_map)
 
 
 def test_locate_maps_quilt_coordinates_into_the_module_frame(quilt):
     module, local = quilt.locate((12, 2))
-    assert module is quilt.modules[(10, 0)]
+    assert module is quilt.module_map[(10, 0)]
     assert local == (2, 2)
     with pytest.raises(KeyError):
         quilt.locate((100, 100))
@@ -73,7 +73,7 @@ def test_module_footprints_tile_the_quilt(quilt):
 
 
 def test_module_noise_is_visible_through_the_quilt(quilt):
-    quilt.modules[(10, 0)].generate_uniform_noise(0.02)
+    quilt.module_map[(10, 0)].generate_uniform_noise(0.02)
     assert quilt.loc((12, 2)).noise.p == 0.02
     assert quilt.loc((2, 2)).noise.p == 0.0
     assert quilt.coupler((10, 0), (11, 1)).noise.p == 0.02
@@ -81,10 +81,10 @@ def test_module_noise_is_visible_through_the_quilt(quilt):
 
 def test_quilt_writes_reach_the_modules(quilt):
     quilt.set_noise_map({(12, 2): 0.03})
-    assert quilt.modules[(10, 0)].loc((2, 2)).noise.p == 0.03
+    assert quilt.module_map[(10, 0)].loc((2, 2)).noise.p == 0.03
 
     quilt.generate_uniform_noise(0.01)
-    for module in quilt.modules.values():
+    for module in quilt.modules:
         assert all(q.noise.p == 0.01 for q in module.qubits)
         assert all(c.noise.p == 0.01 for c in module.couplers)
     assert all(c.noise.p == 0.01 for c in quilt.seam_couplers)
@@ -96,8 +96,8 @@ def test_quilt_writes_reach_the_modules(quilt):
 
 
 def test_seams_derive_from_their_endpoints(quilt):
-    quilt.modules[(0, 0)].generate_uniform_noise(0.01)
-    quilt.modules[(10, 0)].generate_uniform_noise(0.03)
+    quilt.module_map[(0, 0)].generate_uniform_noise(0.01)
+    quilt.module_map[(10, 0)].generate_uniform_noise(0.03)
     quilt.derive_seam_noise()
     assert all(c.noise.p == pytest.approx(0.02) for c in quilt.seam_couplers)
     quilt.derive_seam_noise("max")
@@ -120,7 +120,7 @@ def test_generate_seam_noise_touches_only_seams(quilt):
 def test_tile_spans_the_seam(quilt):
     tile = SCTile(3)
     assert quilt.add_tile(tile, (8, 0))
-    left, right = quilt.modules[(0, 0)], quilt.modules[(10, 0)]
+    left, right = quilt.module_map[(0, 0)], quilt.module_map[(10, 0)]
     assert any(q.is_active() for q in left.qubits)
     assert any(q.is_active() for q in right.qubits)
     assert tile.circuit.num_qubits > 0
@@ -140,9 +140,17 @@ def test_l_quilt_has_nothing_in_its_hole(l_quilt):
     assert all(not (a[0] >= 8 and a[1] < 8) for a, _ in l_quilt.coupler_map)
 
 
+def test_a_buffer_cannot_overhang_a_hole(l_quilt):
+    tile = SCTile(3)
+    # the code qubits sit on the bottom-left module; the buffer column at x = 8 is in the hole
+    with pytest.warns(UserWarning, match="buffer included"):
+        assert not l_quilt.add_tile(tile, (1, 1))
+    assert l_quilt.add_tile(tile, (0, 0))
+
+
 def test_placement_over_a_hole_is_rejected_without_raising(l_quilt):
     tile = SCTile(3)
-    with pytest.warns(UserWarning, match="where the chip has none"):
+    with pytest.warns(UserWarning, match="no qubit"):
         assert not l_quilt.add_tile(tile, (8, 0))
     assert all(o[0] < 8 or o[1] >= 8 for o in l_quilt.candidate_placements(tile))
     assert l_quilt.add_tile(tile, (8, 8))
@@ -234,14 +242,14 @@ def test_a_coupler_inside_a_module_is_not_a_seam(quilt):
 
 def test_modules_cannot_be_reassigned(quilt):
     with pytest.raises(TypeError):
-        quilt.modules[(20, 0)] = Chip(5, 5)
+        quilt.module_map[(20, 0)] = Chip(5, 5)
 
 
 class TestRecipesOnTheQuiltReachTheModules:
     def test_a_derivation_mode_is_recorded_on_every_module(self, quilt):
         quilt.generate_noise(RandomGaussian(0.01, 0.002, seed=1))
         quilt.derive_coupler_noise("max")
-        for module in quilt.modules.values():
+        for module in quilt.modules:
             assert module.spec.coupler_mode == "max"
             assert not module.has_independent_couplers
 
@@ -251,21 +259,21 @@ class TestRecipesOnTheQuiltReachTheModules:
         own.generate_coupler_noise(RandomGaussian(0.02, 0.004, seed=2))
         quilt = QuiltedChip({(0, 0): own, (10, 0): Chip(5, 5)})
         quilt.derive_coupler_noise("mean")
-        assert quilt.modules[(0, 0)].spec.coupler_model is None
+        assert quilt.module_map[(0, 0)].spec.coupler_model is None
 
     def test_a_quilt_landscape_replaces_each_module_landscape_record(self):
         own = Chip(5, 5)
         own.generate_noise(RandomGaussian(0.01, 0.002, seed=1))
         quilt = QuiltedChip({(0, 0): own, (10, 0): Chip(5, 5)})
         quilt.generate_noise(RandomGaussian(0.02, 0.002, seed=3))
-        assert all(m.spec.noise_model is None for m in quilt.modules.values())
+        assert all(m.spec.noise_model is None for m in quilt.modules)
 
     def test_a_quilt_coupler_landscape_clears_each_module_coupler_model(self):
         own = Chip(5, 5)
         own.generate_coupler_noise(RandomGaussian(0.02, 0.004, seed=2))
         quilt = QuiltedChip({(0, 0): own, (10, 0): Chip(5, 5)})
         quilt.generate_coupler_noise(RandomGaussian(0.03, 0.004, seed=4))
-        assert quilt.modules[(0, 0)].spec.coupler_model is None
+        assert quilt.module_map[(0, 0)].spec.coupler_model is None
         assert quilt.spec.coupler_model is not None
 
 
@@ -331,14 +339,14 @@ def test_module_with_tiles_raises():
 def test_a_stitched_module_refuses_tiles_of_its_own(quilt):
     """A tile placed past the quilt would be missing from its tiles, copies and flakes."""
     with pytest.raises(ValueError, match="place the tile on the quilt"):
-        quilt.modules[(0, 0)].add_tile(SCTile(3), (0, 0))
+        quilt.module_map[(0, 0)].add_tile(SCTile(3), (0, 0))
 
     assert quilt.tiles == []
 
 
 def test_a_module_cannot_join_a_second_quilt(quilt):
     with pytest.raises(ValueError, match="already belongs to another quilt"):
-        QuiltedChip({(0, 0): quilt.modules[(0, 0)]})
+        QuiltedChip({(0, 0): quilt.module_map[(0, 0)]})
 
 
 def test_copy_is_an_independent_quilt(quilt):
@@ -351,7 +359,7 @@ def test_copy_is_an_independent_quilt(quilt):
     assert clone.seam_map == quilt.seam_map
     assert len(clone.tiles) == 1
 
-    clone.modules[(0, 0)].generate_uniform_noise(0.02)
+    clone.module_map[(0, 0)].generate_uniform_noise(0.02)
     assert quilt.loc((0, 0)).noise.p == 0.01
 
 
@@ -373,7 +381,7 @@ class TestFromGrid:
     def test_fills_columns_bottom_to_top_then_left_to_right(self):
         quilt = QuiltedChip.from_grid(_named(6), 2, 3)
 
-        names = {offset: m.tag.name for offset, m in quilt.modules.items()}
+        names = {offset: m.tag.name for offset, m in quilt.module_map.items()}
         assert names == {
             (0, 0): "c0",
             (0, 6): "c1",
@@ -454,17 +462,17 @@ class TestChipletOrdering:
     def test_rank_by_mean_rate_keeps_ties_in_their_given_order(self):
         assert [c.tag.name for c in rank_by_mean_rate(_named(3))] == ["c0", "c1", "c2"]
 
-    def test_shuffled_is_reproducible_for_a_seed(self):
+    def test_rank_at_random_is_reproducible_for_a_seed(self):
         chips = _named(8)
 
-        assert shuffled(chips, seed=3) == shuffled(chips, seed=3)
-        assert sorted(shuffled(chips, seed=3), key=chips.index) == chips
+        assert rank_at_random(chips, seed=3) == rank_at_random(chips, seed=3)
+        assert sorted(rank_at_random(chips, seed=3), key=chips.index) == chips
 
-    def test_shuffled_leaves_the_input_alone(self):
+    def test_rank_at_random_leaves_the_input_alone(self):
         chips = _named(8)
         before = list(chips)
 
-        shuffled(chips, seed=3)
+        rank_at_random(chips, seed=3)
 
         assert chips == before
 
