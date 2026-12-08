@@ -83,7 +83,7 @@ class LogicalTile(Grid):
         if initial_shift:
             self._base_circuit = self._shift_circuit_level_coordinates(initial_shift)
             self._update(new_circuit=self._base_circuit.copy(), new_qubits=None)
-        if origin:
+        if any(origin):
             self._update(
                 new_circuit=self._shift_circuit_level_coordinates(
                     lambda *yx: (yx[0] + origin[0], yx[1] + origin[1])

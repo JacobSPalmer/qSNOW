@@ -182,8 +182,6 @@ def _whisker_layout(
     factor as its total height, so the figure keeps its aspect ratio and simply gets
     larger rather than turning into a tall strip.
     """
-    if box_scale <= 0:
-        raise ValueError(f"box_scale must be > 0, got {box_scale}")
     cdf_height, box_height = _CDF_HEIGHT[paired], _BOX_HEIGHT[paired] * box_scale
     growth = (cdf_height + box_height) / (_CDF_HEIGHT[paired] + _BOX_HEIGHT[paired])
     figsize = (_FIG_WIDTH * growth, cdf_height + box_height)
@@ -529,6 +527,8 @@ def ler_cdf(
     """
     import matplotlib.pyplot as plt
 
+    if box_scale <= 0:
+        raise ValueError(f"box_scale must be > 0, got {box_scale}")
     runs = _resolve_runs(distances, directory, result_set)
     distances = list(runs)
     baseline = (

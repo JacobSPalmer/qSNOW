@@ -536,8 +536,10 @@ class Ruleset:
         self, injection_rule: InjectionRule, priority_index: Optional[int] = None
     ) -> None:
         if not (self._validate_rule_index(priority_index)):
-            raise ValueError(f"""Priority index is larger than the # of rules. Given {priority_index} but only {len(self._rules)} # of rules.
-                             \n To add rule to the end, priority index should be set to `None` (default for parameter).""")
+            raise ValueError(
+                f"Priority index {priority_index} is out of range for "
+                f"{len(self._rules)} rules; leave it as None to add the rule last."
+            )
         if priority_index is not None:
             self._rules.insert(priority_index, injection_rule)
         else:
@@ -546,13 +548,14 @@ class Ruleset:
     def pop_rule(self, priority_index: int) -> InjectionRule:
         if not (self._validate_rule_index(priority_index)):
             raise ValueError(
-                f"Priority index is larger than the # of rules. Given {priority_index} but only {len(self._rules)} # of rules"
+                f"Priority index {priority_index} is out of range for "
+                f"{len(self._rules)} rules."
             )
         return self._rules.pop(priority_index)
 
     def _validate_rule_index(self, index: Optional[int]) -> bool:
         # `is None`, not truthiness: index 0 is the highest priority, not "no index".
-        return index is None or index < len(self._rules)
+        return index is None or 0 <= index < len(self._rules)
 
     # ------------------------------------------------------------------
     # Misc.

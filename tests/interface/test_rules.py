@@ -101,7 +101,7 @@ class TestRuleset:
         assert popped is rule
         assert ruleset.rules == []
 
-    @pytest.mark.parametrize("index", [0, 1])
+    @pytest.mark.parametrize("index", [0, 1, -1])
     def test_pop_rule_invalid_index_raises(self, index):
         ruleset = Ruleset(injection_rules=[])
         with pytest.raises(ValueError):

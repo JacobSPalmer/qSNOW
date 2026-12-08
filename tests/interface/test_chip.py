@@ -381,6 +381,14 @@ class TestChipTilePlacement:
         assert tile2 == lg_chip.pop_tile(1)
         assert all(not q.is_active() for q in t2_region.values())
 
+    def test_pop_tile_rejects_a_negative_index(
+        self, lg_chip: Chip, logical_tile: LogicalTile
+    ):
+        lg_chip.add_tile(logical_tile, (0, 0))
+        with pytest.raises(ValueError, match="out of range"):
+            lg_chip.pop_tile(-1)
+        assert lg_chip.tiles == [logical_tile]
+
     def test_remove_tile_takes_that_tile_off_by_identity(
         self, lg_chip: Chip, logical_tile: LogicalTile
     ):

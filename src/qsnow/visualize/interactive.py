@@ -10,6 +10,7 @@ from qsnow.visualize.visualize import (
     VisualizationStyle,
     _apply_frame,
     _as_quilt,
+    _axis_label_layout,
     _build_style_layer,
     _compute_geometry,
     _font_px,
@@ -238,7 +239,11 @@ def visualize_interactive(
                         method="update",
                         args=[
                             {"visible": [owner == i for owner in owners]},
-                            {"shapes": layer.shapes, "annotations": annotations[name]},
+                            {
+                                "shapes": layer.shapes,
+                                "annotations": annotations[name],
+                                **_axis_label_layout(styles[name]),
+                            },
                         ],
                     )
                     for i, (name, layer) in enumerate(layers.items())
@@ -257,6 +262,7 @@ def visualize_interactive(
     )
 
     _apply_frame(fig, chip, geometry)
+    fig.update_layout(_axis_label_layout(styles[active]))
 
     if title:
         # centered over the plot area (not the full paper, which includes the

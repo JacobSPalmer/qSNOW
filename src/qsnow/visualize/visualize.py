@@ -256,6 +256,14 @@ css_style = VisualizationStyle(
 )
 
 
+def _axis_label_layout(style: VisualizationStyle) -> Dict[str, bool]:
+    """Layout paths that show or hide both axes' coordinate labels, per `style`."""
+    return {
+        "xaxis.showticklabels": style.axis_labels,
+        "yaxis.showticklabels": style.axis_labels,
+    }
+
+
 def _show_couplers(chip: Chip, couplers: Union[bool, str]) -> bool:
     """Resolve a `couplers=` argument, where "auto" means "only if they'd show anything".
 
@@ -1338,9 +1346,7 @@ def visualize(
         fig.add_trace(Scattergl(**trace_kwargs))
 
     _apply_frame(fig, chip, geometry)
-    if not style.axis_labels:
-        fig.update_xaxes(showticklabels=False)
-        fig.update_yaxes(showticklabels=False)
+    fig.update_layout(_axis_label_layout(style))
 
     if show:
         fig.show()

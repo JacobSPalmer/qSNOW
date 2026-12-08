@@ -646,6 +646,8 @@ def runtime_plot(
     """
     import matplotlib.pyplot as plt
 
+    if not result_sets:
+        raise ValueError("runtime_plot needs at least one sweep's runs.")
     if all(isinstance(v, ProfileRun) for v in result_sets.values()):
         result_sets = {"": result_sets}
     n = len(result_sets)

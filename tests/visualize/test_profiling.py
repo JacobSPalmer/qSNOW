@@ -156,6 +156,10 @@ class TestLerCdf:
 
         assert all(line.get_linewidth() == pytest.approx(2.5) for line in lines)
 
+    def test_non_positive_box_scale_is_rejected_without_a_whisker(self, data_root):
+        with pytest.raises(ValueError, match="box_scale"):
+            _cdf(data_root, whisker=False, box_scale=0)
+
     def test_box_scale_stretches_only_the_box_panel(self, data_root):
         base = _cdf(data_root, baseline_dir=data_root)
         big = _cdf(data_root, baseline_dir=data_root, box_scale=1.5)

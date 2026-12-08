@@ -443,7 +443,7 @@ class Chip(Grid):
         Important to note, this does not delete the tile object but instead scrubs the qubits
         within the tile, removes the chip from the tile (and vice versa), and returns the clean tile.
         """
-        if not index < len(self.tiles):
+        if not 0 <= index < len(self.tiles):
             raise ValueError(
                 f"Index {index} out of range for list of tiles with len {len(self.tiles)}"
             )

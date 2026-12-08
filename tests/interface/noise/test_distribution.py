@@ -57,6 +57,17 @@ class TestRecipe:
         with pytest.raises(ValueError, match="positive deviation"):
             build(deviation)
 
+    def test_random_gaussian_stays_under_the_rate_cap(self):
+        """Draws near the cap are truncated to it rather than failing NoiseProfile."""
+        chip = Chip(5, 5)
+        chip.generate_noise(RandomGaussian(0.74, 0.05, seed=3))
+        assert max(n.p for n in chip.noise_map.values()) <= NoiseProfile.p.max_value
+
+    @pytest.mark.parametrize("bounds", [(0.1, 0.9), (0.02, 0.01), (-0.01, 0.01)])
+    def test_random_uniform_rejects_bounds_outside_the_rate_range(self, bounds):
+        with pytest.raises(ValueError, match="RandomUniform needs bounds"):
+            RandomUniform(bounds)
+
     def test_record_names_match_the_historic_labels(self):
         assert RandomGaussian(0.01, 0.002).as_dict()["name"] == "gaussian"
         assert NormalContour(0.01, 0.003).as_dict()["name"] == "normal contour"

@@ -154,6 +154,10 @@ class TestRuntimePlot:
             for d in (3, 5)
         }
 
+    def test_no_runs_is_rejected(self):
+        with pytest.raises(ValueError, match="at least one sweep"):
+            runtime_plot({}, show=False)
+
     def test_a_single_run_set_draws_one_panel_titled_by_its_total(self, timed):
         fig = runtime_plot(timed, show=False)
         panels = [ax for ax in fig.axes if ax.axison]

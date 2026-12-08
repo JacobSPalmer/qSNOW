@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from qsnow.interface.chip import Chip
@@ -14,6 +16,8 @@ from qsnow.visualize.visualize import (
 )
 
 DEFAULT_NAMES = ["Status", "CSS Type", "Noise"]
+# what a dropdown button may change: never the keys that size the figure
+SWAPPED_KEYS = {"shapes", "annotations", "xaxis.showticklabels", "yaxis.showticklabels"}
 
 
 def visible_flags(fig):
@@ -90,18 +94,26 @@ class TestVisualizeInteractive:
             assert len(relayout["shapes"]) == len(chip.qubits)
             assert "annotations" in relayout
 
+    def test_each_view_applies_its_own_axis_labels_setting(self, chip):
+        bare = replace(default_style, axis_labels=False)
+        fig = visualize_interactive(chip, styles={"bare": bare, "css": css_style})
+        assert fig.layout.xaxis.showticklabels is False
+        bare_button, css_button = fig.layout.updatemenus[0].buttons
+        assert bare_button.args[1]["yaxis.showticklabels"] is False
+        assert css_button.args[1]["xaxis.showticklabels"] is True
+
     def test_initial_state_matches_active_button(self, chip):
         fig = visualize_interactive(chip)
         button_shapes = fig.layout.updatemenus[0].buttons[0].args[1]["shapes"]
         assert len(fig.layout.shapes) == len(button_shapes)
 
     def test_constant_geometry_across_views(self, chip):
-        # colorbar strip reserved for the whole figure; buttons touch only
-        # shapes/annotations, never the sizing keys
+        # colorbar strip reserved for the whole figure; buttons never touch
+        # the sizing keys
         fig = visualize_interactive(chip)
         assert fig.layout.xaxis.domain[1] < 1.0
         for button in fig.layout.updatemenus[0].buttons:
-            assert set(button.args[1]) == {"shapes", "annotations"}
+            assert set(button.args[1]) == SWAPPED_KEYS
 
     def test_active_by_name(self, chip):
         fig = visualize_interactive(chip, active="Noise")
@@ -184,8 +196,8 @@ class TestCouplerView:
         )
 
         assert len(button.args[1]["shapes"]) == len(chip.qubits) + len(chip.couplers)
-        # buttons still only ever swap these two keys, never geometry
-        assert set(button.args[1]) == {"shapes", "annotations"}
+        # buttons never touch the keys that size the figure
+        assert set(button.args[1]) == SWAPPED_KEYS
 
 
 class TestCombinedView:
@@ -220,7 +232,7 @@ class TestCombinedView:
         fig = visualize_interactive(self.measured(chip))
 
         for button in fig.layout.updatemenus[0].buttons:
-            assert set(button.args[1]) == {"shapes", "annotations"}
+            assert set(button.args[1]) == SWAPPED_KEYS
 
     def test_geometry_is_sized_for_the_widest_view(self, chip):
         """Two colorbars on one view must not resize the plot when others are shown."""

@@ -121,10 +121,13 @@ class Grid:
     # Region selection
     # ------------------------------------------------------------------
     def select(self, region: Polygon, predicate="covers") -> Dict[Coord, Qubit]:
-        """Return all qubits whose coordinates fall within or on `region`."""
+        """Return all qubits whose coordinates satisfy `region.<predicate>(point)`.
+
+        The default, `"covers"`, includes points on the region's boundary; any other
+        Shapely binary predicate (`"contains"`, `"intersects"`, ...) may be given.
+        """
         coords, tree = self._ensure_index()
-        # predicate='covers' → region.covers(tree_item) → includes boundary points
-        indices = tree.query(region, predicate="covers")
+        indices = tree.query(region, predicate=predicate)
         return {coords[i]: self._qubits[coords[i]] for i in indices}
 
     def select_rect(

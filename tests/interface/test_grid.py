@@ -1,4 +1,5 @@
 import pytest
+from shapely.geometry import box
 
 from qsnow.interface.grid import Grid
 from qsnow.interface.models import Qubit
@@ -29,6 +30,15 @@ class TestGridQubitAccess:
 
 
 class TestGridRegionQueries:
+    def test_select_applies_the_given_predicate(self):
+        grid = Grid(5, 5)
+        for x, y in [(0, 0), (2, 2)]:
+            grid.grid[(x, y)] = Qubit(loc=(x, y))
+        region = box(0, 0, 2, 2)
+
+        assert set(grid.select(region)) == {(0, 0), (2, 2)}  # covers keeps corners
+        assert set(grid.select(region, predicate="contains")) == set()
+
     def test_is_empty_region_true_when_all_qubits_inactive(self):
         grid = Grid(5, 5)
         for x, y in [(0, 0), (2, 0), (0, 2), (2, 2)]:

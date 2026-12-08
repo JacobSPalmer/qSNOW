@@ -36,7 +36,7 @@ def noise_caption(chip: Chip, shots: Optional[int]) -> str:
     """
     name = noise_model_name(chip, "custom")
     p = np.array([n.p for n in chip.noise_map.values()], dtype=float)
-    fields = [f"type={name}", f"mean={p.mean():.2g}", f"dev={p.std():.2g}"]
+    fields = [f"type={name}", f"mean={p.mean():.2g}", f"dev={p.std(ddof=1):.2g}"]
     if shots is not None:
         fields.append(f"shots={shots}")
     return f"PED({', '.join(fields)})"

@@ -409,6 +409,16 @@ class RandomUniform(_IIDDistribution):
             kwargs = {**kwargs, "bounds": tuple(kwargs["bounds"])}
         return kwargs
 
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        low, high = self.bounds
+        _, cap = p_bounds()
+        if not 0 <= low < high <= cap:
+            raise ValueError(
+                f"RandomUniform needs bounds with 0 <= low < high <= {cap}, given "
+                f"{self.bounds}."
+            )
+
     def _target(self):
         low, high = self.bounds
         return uniform(loc=low, scale=high - low)
@@ -432,10 +442,10 @@ class RandomGaussian(_IIDDistribution):
     deviation: float
 
     def _target(self):
-        floor, _ = p_bounds()
+        floor, cap = p_bounds()
         return truncnorm(
             (floor - self.mean) / self.deviation,
-            (1 - self.mean) / self.deviation,
+            (cap - self.mean) / self.deviation,
             loc=self.mean,
             scale=self.deviation,
         )
