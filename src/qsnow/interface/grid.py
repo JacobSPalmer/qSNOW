@@ -162,25 +162,13 @@ class Grid:
     def is_empty_region_subset(
         self, origin_A: Coord, bound_A: Coord, origin_B: Coord, bound_B: Coord
     ):
-        region = self.select_rect_difference(
-            origin_A, bound_A, origin_B, bound_B
-        ).values()
-
-        for q in region:
-            if q.is_active():
-                return False
-            else:
-                continue
-        return True
+        region = self.select_rect_difference(origin_A, bound_A, origin_B, bound_B)
+        return not any(q.is_active() for q in region.values())
 
     def is_empty_region(self, origin: Coord, bound: Coord) -> bool:
         """
         Check if the specified rectangular region of the chip is free, with the `origin` being the top left corner and `bound` being the bottom right corner.
         A region is empty if all qubits in rectangle are inactive.
         """
-        for q in self.select_rect(origin[0], origin[1], bound[0], bound[1]).values():
-            if q.is_active():
-                return False
-            else:
-                continue
-        return True
+        region = self.select_rect(origin[0], origin[1], bound[0], bound[1])
+        return not any(q.is_active() for q in region.values())

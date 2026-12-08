@@ -49,6 +49,7 @@ except metadata.PackageNotFoundError:
     _QSNOW_VERSION = "unknown"
 
 Version = tuple[int, int, int]
+_VERSION_KEYS = ("major", "minor", "patch")
 _MIGRATIONS: Dict[Version, Callable[[Dict], Dict]] = {}
 
 
@@ -63,8 +64,7 @@ def _version_str(v: Version) -> str:
 
 
 def _version_dict(v: Version) -> Dict[str, int]:
-    major, minor, patch = v
-    return {"major": major, "minor": minor, "patch": patch}
+    return dict(zip(_VERSION_KEYS, v))
 
 #TODO (clean - medium) - remove this written_by and replace with just a "qsnow_version". also decide either a dict or char str format for versioning
 # and change both the qsnow vers and format versioning
@@ -79,9 +79,6 @@ def _export_stamp() -> Dict[str, Any]:
 def _is_version_part(value: Any) -> bool:
     # bool is an int subclass, so `true` in a flake would otherwise read as 1
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
-
-
-_VERSION_KEYS = ("major", "minor", "patch")
 
 
 def _extract_version(stamp: Dict[str, Any]) -> Version:

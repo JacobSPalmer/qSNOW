@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from html import escape
 from pathlib import Path
-from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Dict, List, Optional, Union
 
 from qsnow.visualize.visualize import (
     VisualizationStyle,
@@ -109,14 +109,17 @@ def default_interactive_styles(chip: Chip) -> Dict[str, VisualizationStyle]:
     return styles
 
 
+def _noise_params(noise_model: Dict) -> Dict:
+    """A noise-model summary's parameters: everything but its name and seed."""
+    return {k: v for k, v in noise_model.items() if k not in ("name", "seed")}
+
+
 def _noise_model_text(noise_model: Optional[Dict]) -> Optional[str]:
     """One-line description of a chip's noise-model tag metadata."""
     if not noise_model:
         return None
     name = noise_model.get("name", "unknown")
-    params = ", ".join(
-        f"{k}={v}" for k, v in noise_model.items() if k not in ("name", "seed")
-    )
+    params = ", ".join(f"{k}={v}" for k, v in _noise_params(noise_model).items())
     return f"{name} noise ({params})" if params else f"{name} noise"
 
 
@@ -177,16 +180,12 @@ def visualize_interactive(
     active_idx = names.index(active)
 
     if title is None:
-        title = chip.tag.name or f"Chip {chip.unit_dims[0]}x{chip.unit_dims[1]}"
+        title = chip.tag.name or f"Chip {_size_label(chip)}"
     if subtitle is None:
         subtitle = _chip_subtitle(chip)
 
-    # Only reserve room for the description caption row if some style actually
-    # has one, so bundles without descriptions render exactly as before.
     has_desc = any(s.desc for s in styles.values())
 
-    # Constant geometry across views (colorbar strip reserved if any style needs
-    # it) so switching styles never resizes the plot.
     # widest view wins per colorbar slot, so switching styles never resizes the plot
     font_px = _font_px()
     per_style = [_style_strips(s, font_px) for s in styles.values()]
@@ -211,10 +210,10 @@ def visualize_interactive(
         )
         for name, style in styles.items()
     }
-    # Per-style caption annotation (empty when that style has no `desc`), kept
-    # separate from `layer.annotations` so it can ride along wherever those do.
-    desc_annotations = {
-        name: [_style_desc_annotation(style.desc)] if style.desc else []
+    # each view's annotations, plus its caption when the style has a `desc`
+    annotations = {
+        name: layers[name].annotations
+        + ([_style_desc_annotation(style.desc)] if style.desc else [])
         for name, style in styles.items()
     }
 
@@ -222,25 +221,17 @@ def visualize_interactive(
     # SVG traces (not Scattergl): point counts are small and exported standalone
     # HTML shouldn't depend on WebGL availability. Only the active trace is
     # visible; plotly draws colorbars only for visible traces, so each view's
-    # colorbar shows/hides automatically.
-    # A style contributes one trace per colorbar it draws, so visibility is tracked by
-    # each style's *span* of traces rather than by a 1:1 style-to-trace index.
-    spans: List[Tuple[int, int]] = []
-    n_traces = 0
+    # colorbar shows/hides automatically. A style contributes one trace per colorbar
+    # it draws, so each trace records the index of the style that owns it.
+    owners: List[int] = []
     for i, layer in enumerate(layers.values()):
-        spans.append((n_traces, len(layer.traces)))
         for trace_kwargs in layer.traces:
             fig.add_trace(Scatter(**trace_kwargs, visible=i == active_idx))
-            n_traces += 1
+            owners.append(i)
 
-    def visibility(style_index: int) -> List[bool]:
-        start, count = spans[style_index]
-        return [start <= j < start + count for j in range(n_traces)]
-
-    active_layer = layers[active]
     fig.update_layout(
-        shapes=active_layer.shapes,
-        annotations=active_layer.annotations + desc_annotations[active],
+        shapes=layers[active].shapes,
+        annotations=annotations[active],
         updatemenus=[
             dict(
                 buttons=[
@@ -248,12 +239,8 @@ def visualize_interactive(
                         label=name,
                         method="update",
                         args=[
-                            {"visible": visibility(i)},
-                            {
-                                "shapes": layer.shapes,
-                                "annotations": layer.annotations
-                                + desc_annotations[name],
-                            },
+                            {"visible": [owner == i for owner in owners]},
+                            {"shapes": layer.shapes, "annotations": annotations[name]},
                         ],
                     )
                     for i, (name, layer) in enumerate(layers.items())
@@ -384,10 +371,57 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 """
 
 
-def _format_stat_box(title, stat_html):
+def _size_label(chip: Chip) -> str:
+    return f"{chip.unit_dims[0]}x{chip.unit_dims[1]}"
+
+
+def _export_path(path: Optional[Union[str, Path]], name: str) -> Path:
+    """`path`, else a fresh `<name>_<timestamp>.html` under the data directory."""
+    # deferred import: qsnow.helpers.serialize imports the experiment stack,
+    # which imports this package (same pattern as Experiment.save)
+    from qsnow.helpers.serialize import _claim_stamped_path, get_data_dir
+
+    if path is None:
+        path = _claim_stamped_path(get_data_dir() / "html", name, ".html")
+    else:
+        path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _write_page(
+    path: Path,
+    fig: Figure,
+    title: str,
+    desc: Optional[str],
+    stats: str,
+    include_plotlyjs: Union[bool, str],
+) -> Path:
+    """Write the export page for `fig` to `path` under a header of `title`, `desc` and
+    the `stats` boxes, and return `path`."""
+    figure_div = fig.to_html(
+        full_html=False,
+        include_plotlyjs=include_plotlyjs,
+        config={"responsive": True, "displaylogo": False},  # TODO - logo
+    )
+    desc_html = f'\n<p class="desc">{escape(desc)}</p>' if desc else ""
+    path.write_text(
+        _HTML_TEMPLATE.format(
+            title=escape(title),
+            desc=desc_html,
+            stats=stats,
+            page_width=int(fig.layout.width),
+            figure_div=figure_div,
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _format_stat_box(title: str, stats: Mapping[str, object]) -> str:
     return (
         f'<div class="stat-box"><p class="stat-box-title">{escape(title)}</p>'
-        f"<dl>{stat_html}</dl></div>"
+        f"<dl>{_format_stat_rows(stats)}</dl></div>"
     )
 
 
@@ -409,32 +443,31 @@ def _noise_stats(summary: Dict[str, object]) -> Dict[str, str]:
     if not isinstance(noise, dict):
         return {}
     stats = {"type": noise["name"]} if noise.get("name") else {}
-    stats |= {k: v for k, v in noise.items() if k not in ("name", "seed")}
-    return stats
+    return stats | _noise_params(noise)
+
+
+def _noise_box(chip_summary: Dict[str, object]) -> str:
+    """The noise-model stats box for a chip summary, or "" when it records no model."""
+    if not chip_summary.get("noise_model"):
+        return ""
+    return _format_stat_box("Noise Model", _noise_stats(chip_summary))
 
 
 def _chip_stats(summary: Dict[str, object]) -> Dict[str, str]:
     """Chip facts formatted for the export page's stats strip."""
     length, height = summary["unit_size"]
     grid_l, grid_h = summary["grid_size"]
-    stats = {
+    return {
         "Size": f"{length} × {height}",
         "Grid": f"{grid_l} × {grid_h}",
         "Qubits": str(summary["n_qubits"]),
         "Tiles": str(summary["n_tiles"]),
     }
-    return stats
-
-
-def _profiling_stats(summary):
-    stats = {"Placements": str(summary["placements"])}
-    return stats
 
 
 def _tile_stats(summary):
     length, height = summary["dims"]
-    stats = {"Distance": str(summary["distance"]), "Size": f"{length} × {height}"}
-    return stats
+    return {"Distance": str(summary["distance"]), "Size": f"{length} × {height}"}
 
 
 def export_html(
@@ -461,21 +494,20 @@ def export_html(
     match obj:
         case ProfilingExp():
             results = kwargs.pop("results", None)
-            if results:
-                return export_profiling(
-                    obj,
-                    results,
-                    path,
-                    styles=styles,
-                    title=title,
-                    label=label,
-                    include_plotlyjs=include_plotlyjs,
-                    **kwargs,
-                )
-            else:
+            if not results:
                 raise AttributeError(
                     "The experiment result must be explicitly passed as keyword arguement `results`"
                 )
+            return export_profiling(
+                obj,
+                results,
+                path,
+                styles=styles,
+                title=title,
+                label=label,
+                include_plotlyjs=include_plotlyjs,
+                **kwargs,
+            )
         case Chip():
             return export_chip(
                 obj,
@@ -509,22 +541,9 @@ def export_profiling(
     `results` is either a persisted `ExperimentResults` record or the dict
     `ProfilingExp.run()` returns (`exp.results`).
     """
-    # deferred import: qsnow.helpers.serialize imports the experiment stack,
-    # which imports this package (same pattern as Experiment.save)
-    from qsnow.helpers.serialize import _claim_stamped_path, get_data_dir
-
-    chip_size_label = f"{exp.chip.unit_dims[0]}x{exp.chip.unit_dims[1]}"
     if title is None:
         title = exp.tag.name or "Profiling Experiment"
-    if path is None:
-        path = _claim_stamped_path(
-            get_data_dir() / "html",
-            f"experiment_profiling_{label or chip_size_label}",
-            ".html",
-        )
-    else:
-        path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = _export_path(path, f"experiment_profiling_{label or _size_label(exp.chip)}")
 
     results = exp._results_record(results)
     if styles is None:
@@ -533,43 +552,20 @@ def export_profiling(
     # the page header carries the title and chip facts, so suppress both in-figure
     fig = visualize_interactive(exp.chip, styles, title="", subtitle="")
 
-    figure_div = fig.to_html(
-        full_html=False,
-        include_plotlyjs=include_plotlyjs,
-        config={"responsive": True, "displaylogo": False},  # TODO - logo
-    )
-
     summary = exp.summary()
-    chip_stats: Dict = _chip_stats(summary.get("chip"))
+    chip_stats = _chip_stats(summary.get("chip"))
     chip_stats.pop("Tiles")
-    chip_stats_html = _format_stat_box("Chip", _format_stat_rows(chip_stats))
-
-    tile_stats: Dict = _tile_stats(summary.get("tile"))
-    tile_stats_html = _format_stat_box("Tile", _format_stat_rows(tile_stats))
-
-    exp_stats: Dict = _profiling_stats(summary)
-    exp_stats |= {"Shots": str(results.run_config.get("shots", "N/A"))}
-    exp_stats_html = _format_stat_box("Experiment", _format_stat_rows(exp_stats))
-
-    if summary["chip"].get("noise_model", False):
-        noise_model_html = _format_stat_box(
-            "Noise Model", _format_stat_rows(_noise_stats(summary.get("chip")))
-        )
-    else:
-        noise_model_html = ""
-
-    desc_html = f'\n<p class="desc">{escape(exp.tag.desc)}</p>' if exp.tag.desc else ""
-    path.write_text(
-        _HTML_TEMPLATE.format(
-            title=escape(title),
-            desc=desc_html,
-            stats=chip_stats_html + tile_stats_html + exp_stats_html + noise_model_html,
-            page_width=int(fig.layout.width),
-            figure_div=figure_div,
-        ),
-        encoding="utf-8",
+    exp_stats = {
+        "Placements": str(summary["placements"]),
+        "Shots": str(results.run_config.get("shots", "N/A")),
+    }
+    stats = (
+        _format_stat_box("Chip", chip_stats)
+        + _format_stat_box("Tile", _tile_stats(summary.get("tile")))
+        + _format_stat_box("Experiment", exp_stats)
+        + _noise_box(summary["chip"])
     )
-    return path
+    return _write_page(path, fig, title, exp.tag.desc, stats, include_plotlyjs)
 
 
 def export_chip(
@@ -584,51 +580,13 @@ def export_chip(
     """
     Write a standalone interactive HTML page for `Chip` and return its path.
     """
-    # deferred import: qsnow.helpers.serialize imports the experiment stack,
-    # which imports this package (same pattern as Experiment.save)
-    from qsnow.helpers.serialize import _claim_stamped_path, get_data_dir
-
-    size_label = f"{chip.unit_dims[0]}x{chip.unit_dims[1]}"
     if title is None:
         title = chip.tag.name or "Chip"
-
-    if path is None:
-        path = _claim_stamped_path(
-            get_data_dir() / "html", f"chip_{label or size_label}", ".html"
-        )
-    else:
-        path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path = _export_path(path, f"chip_{label or _size_label(chip)}")
 
     # the page header carries the title and chip facts, so suppress both in-figure
     fig = visualize_interactive(chip, styles, title="", subtitle="")
 
-    figure_div = fig.to_html(
-        full_html=False,
-        include_plotlyjs=include_plotlyjs,
-        config={"responsive": True, "displaylogo": False},
-    )
     summary = chip.summary()
-    chip_stats_html = _format_stat_box("Chip", _format_stat_rows(_chip_stats(summary)))
-
-    if summary.get("noise_model", False):
-        noise_model_html = _format_stat_box(
-            "Noise Model", _format_stat_rows(_noise_stats(summary))
-        )
-    else:
-        noise_model_html = ""
-
-    desc_html = (
-        f'\n<p class="desc">{escape(chip.tag.desc)}</p>' if chip.tag.desc else ""
-    )
-    path.write_text(
-        _HTML_TEMPLATE.format(
-            title=escape(title),
-            desc=desc_html,
-            stats=chip_stats_html + noise_model_html,
-            page_width=int(fig.layout.width),
-            figure_div=figure_div,
-        ),
-        encoding="utf-8",
-    )
-    return path
+    stats = _format_stat_box("Chip", _chip_stats(summary)) + _noise_box(summary)
+    return _write_page(path, fig, title, chip.tag.desc, stats, include_plotlyjs)

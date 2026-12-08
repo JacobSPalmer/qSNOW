@@ -159,18 +159,14 @@ class PhasedProgress:
             )
         try:
             yield Phase(row, bar)
-        except BaseException:
+            if not row.finished:
+                row.total = row.completed
+                if bar is not None:
+                    bar.total = row.completed
+                    bar.refresh()
+        finally:
             if bar is not None:
                 bar.close()
-            raise
-
-        if not row.finished:
-            row.total = row.completed
-            if bar is not None:
-                bar.total = row.completed
-                bar.refresh()
-        if bar is not None:
-            bar.close()
 
     def track(
         self,

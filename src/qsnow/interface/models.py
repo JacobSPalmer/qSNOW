@@ -141,20 +141,17 @@ class NoiseProfile:
     def __eq__(self, value) -> bool:
         if isinstance(value, Number):
             return self.p == value
-        elif isinstance(value, NoiseProfile):
+        if isinstance(value, NoiseProfile):
             return self.p == value.p
-        else:
-            return NotImplemented
+        return NotImplemented
 
     def __lt__(self, value) -> bool:
         if isinstance(value, Number):
             return self.p < value
-        elif isinstance(value, NoiseProfile):
+        if isinstance(value, NoiseProfile):
             return self.p < value.p
-        else:
-            return NotImplemented
+        return NotImplemented
 
-    # NOTE - mildly pointless right now but plan to expand noise profile so adding this now avoids work later
     def copy(self):
         return NoiseProfile(self.p)
 
@@ -212,7 +209,6 @@ class Qubit:
         self._type = _DEFAULT_CSSTYPE
 
     def is_measure(self) -> bool:
-        # print(f"is either z or x -> {self.is_z_measure() or self.is_x_measure()}")
         return self.is_z_measure() or self.is_x_measure()
 
     def is_z_measure(self) -> bool:
@@ -225,7 +221,7 @@ class Qubit:
         return self.type == CSSType.DATA
 
     def is_active(self) -> bool:
-        return True if self.status != Status.INACTIVE else False
+        return self.status != Status.INACTIVE
 
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}(loc={self.loc}, status={self.status}, type={self.type}, noise={self.noise})"

@@ -110,6 +110,16 @@ def _ink(key, colors: Dict[str, str], styles: Dict[str, dict]) -> Tuple[str, dic
     return colors[key[1]], styles[key[0]]
 
 
+def _series_name(key, reference_label: str, template: str) -> str:
+    """The name `template` gives run set `key`; `reference_label` for the reference."""
+    return reference_label if key is None else template.format(*key)
+
+
+def _axes_height_points(ax) -> float:
+    """The height of `ax` in points, for converting a font size into data units."""
+    return ax.get_position().height * ax.figure.get_size_inches()[1] * 72
+
+
 def _clean(ax, grid_axis: str = "both") -> None:
     ax.grid(True, which="major", axis=grid_axis, color=_GRID, lw=1)
     ax.set_axisbelow(True)
@@ -168,8 +178,7 @@ def _guide_lines(
 def _spread_labels(ax, ends: Sequence[Tuple[int, float, str]], fontsize: float) -> None:
     """Name each line at its right end, nudging labels apart in log space so none overlap."""
     lo, hi = np.log10(ax.get_ylim())
-    ax_pts = ax.get_position().height * ax.figure.get_size_inches()[1] * 72
-    step = (hi - lo) * 1.2 * fontsize / ax_pts
+    step = (hi - lo) * 1.2 * fontsize / _axes_height_points(ax)
     placed: List[Tuple[int, float]] = []
     for x, y, name in sorted(ends, key=lambda e: e[1]):
         ly = math.log10(y)
@@ -259,7 +268,7 @@ def median_ler_plot(
                 mec=c if zero else "white",
                 mfc="white" if zero else c,
             )
-        name = reference_label if key is None else line_label.format(*key)
+        name = _series_name(key, reference_label, line_label)
         fit = try_lambda_fit(df) if fit_line or fit_label else None
         if fit is not None:
             if fit_line:
@@ -408,7 +417,7 @@ def lambda_step_plot(
             mew=1.5,
             zorder=3,
         )
-        name = reference_label if key is None else line_label.format(*key)
+        name = _series_name(key, reference_label, line_label)
         measured = [d for d, v in s.items() if math.isfinite(v)]
         if measured:
             ends.append((max(measured), s[max(measured)], name))
@@ -438,8 +447,7 @@ def lambda_step_plot(
     _guide_lines(ax, hlines, vlines, small)
 
     # names in the right margin stay clear of the Λ = 1 line running to the axis edge
-    ax_pts = ax.get_position().height * fig.get_size_inches()[1] * 72
-    gap = 1.15 * small / ax_pts * (yhi - ylo)
+    gap = 1.15 * small / _axes_height_points(ax) * (yhi - ylo)
     placed: List[float] = []
     for x, y, name in sorted((e for e in ends if e[0] == lows[-1]), key=lambda e: e[1]):
         ly = y if not placed or y - placed[-1] >= gap else placed[-1] + gap
@@ -510,7 +518,7 @@ def lambda_fit_plot(
     short = sorted({int(df["distance"].max()) for df in frames.values()} - {top_d})
     rows = []
     for key, df in frames.items():
-        name = reference_label if key is None else row_label.format(*key)
+        name = _series_name(key, reference_label, row_label)
         if df["distance"].max() < top_d:
             name += "†"
         rows.append((name, key, try_lambda_fit(df, confidence or 0.95)))

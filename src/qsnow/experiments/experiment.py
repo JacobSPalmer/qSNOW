@@ -67,10 +67,8 @@ class Experiment:
                 with prog.phase("Sampling circuits", total=shots) as ph:
                     ...  # ph.advance(n) from a callback
         """
-        progress_title = title or self._default_progress_title()
-        return PhasedProgress(
-            f"Exp: {progress_title}", phases=phases, **kwargs
-        )
+        title = title or self._default_progress_title()
+        return PhasedProgress(f"Exp: {title}", phases=phases, **kwargs)
 
     def run(self, *args, **kwargs) -> Dict:
         """Execute the experiment, populating and returning `self.results`.

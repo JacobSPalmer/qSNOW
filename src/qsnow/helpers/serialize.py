@@ -156,11 +156,11 @@ def _export_order(path: Path) -> Tuple[datetime, int, float]:
 
 
 def _write_flake(
-    path: Path,
+    obj: Any,
+    path: Optional[Union[str, Path]],
+    name: str,
     build: Callable[[Path], Dict],
     indent: Optional[int],
-    *,
-    claimed: bool = False,
 ) -> Path:
     """Write `build(path)` to `path` as JSON and return `path`.
 
@@ -168,12 +168,17 @@ def _write_flake(
     a truncated flake behind.
 
     Args:
-        path: Where to write.
+        obj: The object being exported; picks the data subfolder of an auto-named path.
+        path: Where to write. None claims `<name>_<timestamp>.flake` under the data
+            root with `_claim_stamped_path`, which is removed again if building fails.
+        name: The auto-named file's name before the timestamp.
         build: Makes the flake dict; given `path` so it can name files relative to it.
         indent: Passed to `json.dumps`.
-        claimed: Whether `path` was just claimed by `_claim_stamped_path`; if so it is
-            removed again when building fails.
     """
+    claimed = path is None
+    if claimed:
+        path = _claim_stamped_path(_DATA_DIR / _subfolder(obj), name)
+    path = Path(path)
     try:
         text = json.dumps(build(path), indent=indent)
     except BaseException:
@@ -231,7 +236,7 @@ def _subfolder(obj: Any) -> str:
             return "chips"
         case LogicalTile():
             return "tiles"
-        case ProfilingExp() | Experiment():
+        case Experiment():
             return "experiments"
         case _:
             raise TypeError(f"Cannot serialize object of type {type(obj).__name__}.")
@@ -248,7 +253,7 @@ def _prefix(obj: Any) -> str:
             return "chip"
         case LogicalTile():
             return "tile"
-        case ProfilingExp() | Experiment():
+        case Experiment():
             return "experiment"
         case _:
             raise TypeError(f"Cannot serialize object of type {type(obj).__name__}.")
@@ -461,11 +466,10 @@ def _logical_tile_from_dict(data: Dict) -> LogicalTile:
 
 def _sc_tile_from_dict(data: Dict) -> SCTile:
     args = data["spec"]["generator_args"]
-    task = args["task"]
     return SCTile(
         distance=args["distance"],
         rounds=args["rounds"],
-        task=task,
+        task=args["task"],
         origin=tuple(data["construct_origin"]),
     )
 
@@ -526,6 +530,15 @@ def chip_to_dict(chip: Chip) -> Dict:
     }
 
 
+def _restore_tiles(chip: Chip, data: Dict, kind: str) -> None:
+    """Re-place each stored tile, rebuilding qubit statuses/types as `add_tile` did."""
+    for tile_data in data["tiles"]:
+        if not chip.add_tile(tile_from_dict(tile_data), tuple(tile_data["origin"])):
+            raise ValueError(
+                f"Failed to re-place tile at {tile_data['origin']} during {kind} import."
+            )
+
+
 def chip_from_dict(data: Dict) -> Chip:
     data = _migrate(data)
     chip = Chip(
@@ -545,14 +558,8 @@ def chip_from_dict(data: Dict) -> Chip:
             chip.coupler(*_key_to_coupler(key)).noise.p = p
     else:
         chip.derive_coupler_noise(chip.spec.coupler_mode)
-    # Re-placing each tile rebuilds qubit statuses/types exactly as add_tile did originally.
     # TODO - same for TileMap when/if typing becomes explicit
-    for tile_data in data["tiles"]:
-        tile = tile_from_dict(tile_data)
-        if not chip.add_tile(tile, tuple(tile_data["origin"])):
-            raise ValueError(
-                f"Failed to re-place tile at {tile_data['origin']} during chip import."
-            )
+    _restore_tiles(chip, data, "chip")
     return chip
 
 
@@ -578,11 +585,9 @@ def quilt_to_dict(quilt: QuiltedChip) -> Dict:
 
 def quilt_from_dict(data: Dict) -> QuiltedChip:
     data = _migrate(data)
-
-    modules = {}
-    for key, c in data["modules"].items():
-        modules[_key_to_coord(key)] = chip_from_dict(c)
-
+    modules = {
+        _key_to_coord(key): chip_from_dict(c) for key, c in data["modules"].items()
+    }
     lattice = lattice_by_name(data["lattice"]).name
     if not modules:
         raise ValueError("A quilt needs at least one module; this one has none.")
@@ -602,14 +607,7 @@ def quilt_from_dict(data: Dict) -> QuiltedChip:
             quilt.coupler(*_key_to_coupler(key)).noise.p = p
     else:
         quilt.derive_seam_noise(quilt.spec.coupler_mode)
-
-    for tile_data in data["tiles"]:
-        tile = tile_from_dict(tile_data)
-        if not quilt.add_tile(tile, tuple(tile_data["origin"])):
-            raise ValueError(
-                f"Failed to re-place tile at {tile_data['origin']} during quilt import."
-            )
-
+    _restore_tiles(quilt, data, "quilt")
     return quilt
 
 
@@ -766,13 +764,8 @@ def export_results(
     setup export. Auto-organized as `data/experiments/results_<label>_<ts>.flake`.\n
     Prefer `exp.save_results()`, which also records the back-link on the experiment.
     """
-    claimed = path is None
-    if claimed:
-        name = f"results_{label or _label(exp)}"
-        path = _claim_stamped_path(_DATA_DIR / _subfolder(exp), name)
-    return _write_flake(
-        Path(path), lambda p: results_to_dict(exp, p), indent, claimed=claimed
-    )
+    name = f"results_{label or _label(exp)}"
+    return _write_flake(exp, path, name, lambda p: results_to_dict(exp, p), indent)
 
 
 # ------------------------------------------------------------------
@@ -850,11 +843,8 @@ def export_flake(
         # every serializable kind carries a Tag; desc is object state so it round-trips
         # TODO - decide whether `desc` overwrites or appends to an existing description
         obj.tag.desc = desc
-    claimed = path is None
-    if claimed:
-        name = f"{_prefix(obj)}_{label or _label(obj)}"
-        path = _claim_stamped_path(_DATA_DIR / _subfolder(obj), name)
-    return _write_flake(Path(path), lambda _: to_dict(obj), indent, claimed=claimed)
+    name = f"{_prefix(obj)}_{label or _label(obj)}"
+    return _write_flake(obj, path, name, lambda _: to_dict(obj), indent)
 
 
 def _read_flake(path: Union[str, Path]) -> Any:
@@ -970,7 +960,7 @@ def import_latest(
         raise FileNotFoundError(
             f"No flakes matching '{pattern}'{f' in {kind}/' if kind else ''} under {_DATA_DIR}/."
         )
-    if matches and not silent:
+    if not silent:
         print(
             f"Found {len(matches)} matching flakes...\nImporting flake at {matches[0]}"
         )

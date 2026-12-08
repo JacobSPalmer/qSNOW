@@ -102,16 +102,14 @@ def ler_cdf_explorer(
             verbose=False,
         )
 
-    out = widgets.interactive_output(
-        update,
-        {
-            "primary_label": primary,
-            "baseline_label": baseline,
-            "upper_lim": upper,
-            "lower_lim": lower,
-        },
-    )
-    _replace_live_widgets("ler_cdf", [primary, baseline, upper, lower, controls, out])
+    inputs = {
+        "primary_label": primary,
+        "baseline_label": baseline,
+        "upper_lim": upper,
+        "lower_lim": lower,
+    }
+    out = widgets.interactive_output(update, inputs)
+    _replace_live_widgets("ler_cdf", [*inputs.values(), controls, out])
     display(controls, out)
 
 
@@ -162,28 +160,15 @@ def chip_heatmap_explorer(
         )
         visualize(chip, style=style).show()
 
-    out = widgets.interactive_output(
-        update,
-        {
-            "chip": chip_dropdown,
-            "q_lo": qubit_lo,
-            "q_hi": qubit_hi,
-            "c_lo": coupler_lo,
-            "c_hi": coupler_hi,
-        },
-    )
+    inputs = {
+        "chip": chip_dropdown,
+        "q_lo": qubit_lo,
+        "q_hi": qubit_hi,
+        "c_lo": coupler_lo,
+        "c_hi": coupler_hi,
+    }
+    out = widgets.interactive_output(update, inputs)
     _replace_live_widgets(
-        "chip_heatmap",
-        [
-            chip_dropdown,
-            qubit_lo,
-            qubit_hi,
-            coupler_lo,
-            coupler_hi,
-            qubit_row,
-            coupler_row,
-            controls,
-            out,
-        ],
+        "chip_heatmap", [*inputs.values(), qubit_row, coupler_row, controls, out]
     )
     display(controls, out)

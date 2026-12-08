@@ -11,6 +11,7 @@ import json
 import logging
 import os
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Any, Dict, List, Optional
@@ -290,8 +291,6 @@ class ErrorFloorSampler:
         show_eta: bool = True,
     ):
         """Open a progress phase, or a no-op context when there is no display."""
-        from contextlib import nullcontext
-
         if progress is None:
             return nullcontext(None)
         return progress.phase(description, total=total, show_eta=show_eta)

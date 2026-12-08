@@ -16,13 +16,17 @@ if TYPE_CHECKING:
     from qsnow.interface.chip import Chip
 
 
+def noise_model_name(chip: Chip, default: Optional[str] = None) -> Optional[str]:
+    """The name of the noise model `chip` records, or `default` when it records none."""
+    return (chip.summary().get("noise_model") or {}).get("name", default)
+
+
 def noise_caption(chip: Chip, shots: Optional[int]) -> str:
     """The `PED(type=..., mean=..., dev=..., shots=...)` line under a figure title.
 
     `shots` is omitted when None: a chip-only figure has no sampling to report.
     """
-    noise_model = chip.summary().get("noise_model") or {}
-    name = noise_model.get("name", "custom")
+    name = noise_model_name(chip, "custom")
     p = np.array([n.p for n in chip.noise_map.values()], dtype=float)
     fields = [f"type={name}", f"mean={p.mean():.2g}", f"dev={p.std():.2g}"]
     if shots is not None:

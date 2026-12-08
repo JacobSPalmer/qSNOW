@@ -14,15 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import timedelta
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    Dict,
-    List,
-    Literal,
-    Optional,
-    Tuple
-)
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
 
 import numpy as np
 
@@ -33,7 +25,7 @@ from qsnow.experiments.profiling.runs import (
     load_profile_runs,
 )
 
-from ._captions import chip_headline, figure_title
+from ._captions import chip_headline, figure_title, noise_model_name
 from ._figures import PathLike, finish_figure
 
 if TYPE_CHECKING:
@@ -238,8 +230,7 @@ def _series_labels(
         return override
 
     def name(run: ProfileRun, fallback: str) -> str:
-        model = run.chip.summary().get("noise_model") or {}
-        recorded = model.get("name")
+        recorded = noise_model_name(run.chip)
         return recorded if recorded and recorded != "custom" else fallback
 
     return name(primary, _FALLBACK_LABELS[0]), name(baseline, _FALLBACK_LABELS[1])
@@ -251,8 +242,7 @@ def _keep_legend(ax, legend) -> None:
     `Axes.legend` *replaces* the axes' legend rather than adding alongside it; re-adding
     the old one as a plain artist is what lets two legends share a panel.
     """
-    if legend is not None:
-        ax.add_artist(legend)
+    ax.add_artist(legend)
 
 
 def _axes_frac(ax, artist):
@@ -276,7 +266,7 @@ def _pin_legend(ax, legend, x: float, y: float, loc: str) -> None:
     legend.borderaxespad = 0.0
 
 
-def _stack_legend(ax, anchor, handles, labels: Sequence[str], **kwargs):
+def _stack_legend(ax, anchor, handles, labels: Sequence[str], **kwargs) -> None:
     """Add a second legend to `ax`, stacked beneath `anchor` rather than in a fixed corner.
 
     `loc="best"` scores the candidate corners against the axes' lines and patches only -
@@ -305,27 +295,23 @@ def _stack_legend(ax, anchor, handles, labels: Sequence[str], **kwargs):
     _pin_legend(ax, key, x, bb.y0 - _LEGEND_STACK_PAD, f"upper {side}")
     ax.figure.canvas.draw()
 
-    floor = _axes_frac(ax, key).y0 < 0  # the key overhangs the bottom of the panel
-    if floor:
+    lift = 0.0
+    if _axes_frac(ax, key).y0 < 0:  # the key overhangs the bottom of the panel
         # slide the pair up as a unit: the key keeps the corner `anchor` had chosen and
         # `anchor` sits on top of it, so the reading order is unchanged either way
         _pin_legend(ax, key, x, bb.y0, f"lower {side}")
         lift = _axes_frac(ax, key).height + _LEGEND_STACK_PAD
-    else:
-        lift = 0.0
 
     # freeze `anchor` - "best" re-resolves on every draw, and would otherwise slide out
     # from under the key on the next one
     _pin_legend(ax, anchor, x, bb.y0 + lift, f"lower {side}")
-    return key
 
 
 def _add_convention_legends(
     ax_cdf,
     ax_box,
     labels: Tuple[str, str],
-    *,
-    anchor=None,
+    anchor,
     key_loc: Optional[str] = None,
 ) -> None:
     """Add the profiled-vs-baseline key to whichever panels were drawn.
@@ -342,28 +328,24 @@ def _add_convention_legends(
     from matplotlib.patches import Patch
 
     grey = _LEGEND_SWATCH_COLOR
-    if ax_cdf is not None:
-        handles = [
-            Line2D([], [], color=grey, lw=2.5, alpha=_PRIMARY_ALPHA),
-            Line2D(
-                [],
-                [],
-                color=grey,
-                lw=2.5,
-                alpha=_BASELINE_STEP_ALPHA,
-                linestyle=_BASELINE_LINESTYLE,
-            ),
-        ]
-        if key_loc is None and anchor is not None:
-            _stack_legend(ax_cdf, anchor, handles, labels, framealpha=0.95)
-        else:
-            _keep_legend(ax_cdf, anchor if anchor is not None else ax_cdf.get_legend())
-            ax_cdf.legend(
-                handles,
-                list(labels),
-                loc=key_loc or "lower right",
-                framealpha=0.95,
-            )
+    handles = [
+        Line2D([], [], color=grey, lw=2.5, alpha=_PRIMARY_ALPHA),
+        Line2D(
+            [],
+            [],
+            color=grey,
+            lw=2.5,
+            alpha=_BASELINE_STEP_ALPHA,
+            linestyle=_BASELINE_LINESTYLE,
+        ),
+    ]
+    if key_loc is None:
+        _stack_legend(ax_cdf, anchor, handles, labels, framealpha=0.95)
+    else:
+        _keep_legend(ax_cdf, anchor)
+        ax_cdf.legend(
+            handles, list(labels), loc=key_loc or "lower right", framealpha=0.95
+        )
 
     if ax_box is not None:
         ax_box.legend(
@@ -381,13 +363,10 @@ def _add_convention_legends(
         )
 
 
-def _figure_title(headline: str, run: ProfileRun, add_title: str, title: bool) -> str:
-    """The shared figure title (`_captions.figure_title`), fed from a run."""
+def _run_title(run: ProfileRun, subject: str, add_title: str, title: bool) -> str:
+    """The shared figure title (`_captions.figure_title`) of `subject` on `run`."""
+    headline = chip_headline(run.chip, subject)
     return figure_title(headline, run.chip, run.shots, add_title, title=title)
-
-
-def _chip_headline(run: ProfileRun, subject: str) -> str:
-    return chip_headline(run.chip, subject)
 
 
 def _print_run_stats(run: ProfileRun) -> None:
@@ -397,7 +376,7 @@ def _print_run_stats(run: ProfileRun) -> None:
         f"\t pdif= {s['ratio']:.5g};"
         f"\t mean={s['mean']:.5f};"
         f"\t dev={s['stdev']:.5f}"
-        f"\t time={str(timedelta(seconds=int(s['runtime'])))}"
+        f"\t time={timedelta(seconds=int(s['runtime']))}"
     )
 
 
@@ -557,10 +536,8 @@ def ler_cdf(
         else _resolve_runs(distances, baseline_dir, baseline_set, partial=True)
     )
 
-    paired = baseline is not None
-
     if whisker:
-        default_size, height_ratios = _whisker_layout(paired, box_scale)
+        default_size, height_ratios = _whisker_layout(baseline is not None, box_scale)
         fig, (ax_cdf, ax_box) = plt.subplots(
             2,
             1,
@@ -576,6 +553,7 @@ def ler_cdf(
     palette = plt.get_cmap("tab10")
     for i, d in enumerate(distances):
         run = runs[d]
+        base = None if baseline is None else baseline.get(d)
         lers = run.lers
         x, y = _ecdf(lers)
         color = palette(i % palette.N)
@@ -585,8 +563,8 @@ def ler_cdf(
         if band:
             _draw_band(ax_cdf, run, color, band_alpha)
 
-        if baseline is not None and baseline.get(d) is not None:
-            bx, by = _ecdf(baseline[d].lers)
+        if base is not None:
+            bx, by = _ecdf(base.lers)
             ax_cdf.step(
                 bx,
                 by,
@@ -596,13 +574,12 @@ def ler_cdf(
                 linewidth=linewidth,
             )
 
-        # both panels are drawn from the same `color`, so they cannot drift apart
         if ax_box is not None:
-            position = i + 1
-            if baseline is not None and baseline.get(d) is not None:
+            position, width = i + 1, _SOLO_BOX_WIDTH
+            if base is not None:
                 _draw_box(
                     ax_box,
-                    baseline[d].lers,
+                    base.lers,
                     position - _BOX_DODGE,
                     color,
                     _BASELINE_BOX_ALPHA,
@@ -610,25 +587,16 @@ def ler_cdf(
                     _BASELINE_HATCH,
                     linewidth=box_linewidth,
                 )
-                _draw_box(
-                    ax_box,
-                    lers,
-                    position + _BOX_DODGE,
-                    color,
-                    _PRIMARY_ALPHA,
-                    _PRIMARY_BOX_WIDTH,
-                    linewidth=box_linewidth,
-                )
-            else:
-                _draw_box(
-                    ax_box,
-                    lers,
-                    position,
-                    color,
-                    _PRIMARY_ALPHA,
-                    _SOLO_BOX_WIDTH,
-                    linewidth=box_linewidth,
-                )
+                position, width = position + _BOX_DODGE, _PRIMARY_BOX_WIDTH
+            _draw_box(
+                ax_box,
+                lers,
+                position,
+                color,
+                _PRIMARY_ALPHA,
+                width,
+                linewidth=box_linewidth,
+            )
 
         if verbose:
             _print_run_stats(run)
@@ -637,11 +605,8 @@ def ler_cdf(
     if verbose:
         _print_chip_stats(first.chip)
 
-    caption = _figure_title(
-        _chip_headline(first, "Distribution of LER per distance=d tile profiling"),
-        first,
-        add_title,
-        title,
+    caption = _run_title(
+        first, "Distribution of LER per distance=d tile profiling", add_title, title
     )
     if caption:
         ax_cdf.set_title(caption)
@@ -675,8 +640,8 @@ def ler_cdf(
             ax_cdf,
             ax_box,
             _series_labels(first, next(iter(baseline.values())), labels),
-            anchor=distance_legend,
-            key_loc=key_loc,
+            distance_legend,
+            key_loc,
         )
 
     return finish_figure(fig, save, show)
@@ -742,8 +707,7 @@ def ler_histogram(
 
     xlabel = "ler" if scope == "ler" else "# logical errors"
     for ax, d in zip(axes, distances):
-        run = runs[d]
-        values = run.values(scope)
+        values = runs[d].values(scope)
         zeros = np.count_nonzero(values == 0)
 
         ax.hist(values, bins=bins, color="skyblue", edgecolor="black")
@@ -754,9 +718,7 @@ def ler_histogram(
         ax.set_xlim(limits[0], limits[1])
 
     first = runs[distances[0]]
-    caption = _figure_title(
-        _chip_headline(first, f"{xlabel} by count"), first, add_title, title
-    )
+    caption = _run_title(first, f"{xlabel} by count", add_title, title)
     if caption:
         fig.suptitle(caption)
 

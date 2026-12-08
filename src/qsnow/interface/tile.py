@@ -4,26 +4,17 @@ import logging
 from copy import deepcopy
 from typing import TYPE_CHECKING, Dict, List, Literal, Optional, Tuple, Union
 
-logger = logging.getLogger(__name__)
-
 from stim import Circuit, CircuitRepeatBlock
 
 from .grid import Grid
 from .lattice import CHECKERBOARD, Lattice
-from .models import (
-    _DEFAULT_CSSTYPE,
-    _DEFAULT_STATUS,
-    Coord,
-    Qubit,
-    ShiftFunction,
-    Status,
-    Tag,
-    TileSpec,
-)
+from .models import Coord, Qubit, ShiftFunction, Status, Tag, TileSpec
 from .rules import Ruleset
 
 if TYPE_CHECKING:
     from .chip import Chip
+
+logger = logging.getLogger(__name__)
 
 
 class LogicalTile(Grid):
@@ -69,23 +60,21 @@ class LogicalTile(Grid):
         # buffers are kept so copy()/serialization can rebuild an identical tile
         self._x_buffer, self._y_buffer = x_buffer, y_buffer
 
-        # Resolved here (before the Grid super().__init__ below) so they are usable
-        # during init; the tag is passed through to Grid, which stores this same object.
+        # Resolved before Grid.__init__ so they are usable during init; Grid stores
+        # this same tag object.
         self.tag = tag if tag is not None else Tag()
         self.spec = (
             spec if spec is not None else TileSpec(tile_type=type(self).__name__)
         )
 
-        # NOTE - This initial update is made outside _update since the circuit must be initialized first
+        # Initialized outside _update, as the circuit must exist first.
         self._base_circuit = base_circuit.without_noise().copy()
         self._circuit = base_circuit.without_noise().copy()
         self._c2i = self._extract_c2i_map()
 
-        # NOTE - This is the only time that _base_circuit should ever be updated is with the initial_shift, as it is used in copying this tile as a template for another
-        #        The `initial_shift` allows for fundamentally changing the qubit coordinate plane of the underlying circuit,
-        #        which can be used to align the circuits qubit coordiantes to use a discrete integer-based checkerboard style.
-        #        For example of why this is important, see the Surface Code	Biased Memory 5x5x3 example circuit on Crumble.
-        #        The circuit uses a .5 half-step checkerboard grid so using this shift function expands the circuit into the discrete integer: lambda *yx: (yx[1]*2, yx[0]*2)
+        # `initial_shift` is the only change ever made to _base_circuit, which copies
+        # use as their template. It re-expresses the circuit's coordinate plane, e.g.
+        # mapping a half-step grid onto integers: lambda *yx: (yx[1]*2, yx[0]*2).
         if initial_shift:
             self._base_circuit = self._shift_circuit_level_coordinates(initial_shift)
             self._update(new_circuit=self._base_circuit.copy(), new_qubits=None)
@@ -98,30 +87,25 @@ class LogicalTile(Grid):
                 new_origin=origin,
             )
 
-        # Initially all tiles do not have a chip assigned. Modifying the circuit object will work
         self._chip = None
 
-        # By default, logical tile has no noise injection rules unless passed in manually or defaulted by implemented code subclass
         # TODO add this as an accessible property
         self._ruleset = ruleset if ruleset else self._init_ruleset()
 
-        # Set the tile to have the same length and height as the circuit, this would represent a tight packing of a tile with no buffer qubits
-        circuit_coords = list(self._circuit.get_final_qubit_coordinates().values())
-        dimensions = tuple(int(max(coord) + 1) for coord in zip(*circuit_coords))[:2]
+        # The circuit's own extent, then the buffer around it.
+        length, height = (int(b + 1) for b in self.circuit_bound)
 
         super().__init__(
-            length=dimensions[0] + x_buffer,
-            height=dimensions[1] + y_buffer,
+            length=length + x_buffer,
+            height=height + y_buffer,
             origin=self.circuit_origin,
             tag=self.tag,
             lattice=lattice,
         )
 
     def _init_tile_qubit_status(self):
-        # 2. Change all the new qubits that are now in the scope to the tile to logical
         for c in self._qubits.keys():
             self.chip.loc(c).status = Status.ANCILLA
-        # 3. Change all the new qubits that are not actively instantiated in the circuit to ancilla
         for c in self._c2i.keys():
             self.chip.loc(c).status = Status.LOGICAL
 
@@ -222,19 +206,14 @@ class LogicalTile(Grid):
         coord = self._circuit.get_final_qubit_coordinates().get(index)
         if coord:
             return self.loc((coord[0], coord[1]))
-        else:
-            return None
+        return None
 
     def initialized(self) -> bool:
-        return True if self._chip else False
+        return self._chip is not None
 
     # ------------------------------------------------------------------
     # Circuit manipulation
     # ------------------------------------------------------------------
-    def _yield_circuit_instructions(self, circuit, *, flatten: bool = False):
-        for instr in circuit.flattened() if flatten else circuit:
-            yield instr
-
     def _format_instruction_to_str(
         self,
         name: str,
@@ -258,39 +237,31 @@ class LogicalTile(Grid):
         new_origin: Optional[Coord] = None,
         new_c2i: Optional[Dict[Coord, int]] = None,
     ):
-        # 1. Update underlying circuit and c2i. Callers that already know the
-        # coord->index map (e.g. a pure translation, where indices are preserved
-        # and only coordinates move) can pass `new_c2i` to skip re-walking the
-        # circuit with get_final_qubit_coordinates(); otherwise it is re-derived.
+        # A caller that already knows the coord->index map (a translation preserves
+        # indices) passes `new_c2i` to skip re-walking the circuit.
         if new_circuit:
             self._circuit = new_circuit
             self._c2i = new_c2i if new_c2i is not None else self._extract_c2i_map()
-        # 2. If qubits changed, swap the references and drop the spatial index built
-        # over the old ones; `select` would otherwise look up coordinates this tile no
-        # longer holds. `is not None` so an empty map (a reset tile) is a real update.
+        # The spatial index is over the old qubits, so it is dropped with them. An
+        # empty map (a reset tile) is a real update.
         if new_qubits is not None:
             self._qubits = new_qubits
             self._invalidate_index()
-        # 3. Update the new origin
         if new_origin:
             self.origin = new_origin
 
     # TODO - cleanup
     def _transfer_qubit_metadata(self, o2n_map: Dict[Coord, Coord]):
+        # Every old qubit is read and reset before any new one is written, since the
+        # old and new footprints overlap.
         o_metadata = {}
-        for o in o2n_map.keys():
-            o_metadata[o] = {
-                "status": self.chip.loc(o).status,
-                "type": self.chip.loc(o).type,
-            }
-            self.chip.loc(o).reset_status()
-            self.chip.loc(o).reset_type()
-
+        for o in o2n_map:
+            q = self.chip.loc(o)
+            o_metadata[o] = (q.status, q.type)
+            q.reset()
         for o, n in o2n_map.items():
-            self.chip.loc(n).status = o_metadata.get(o, {}).get(
-                "status", _DEFAULT_STATUS
-            )
-            self.chip.loc(n).type = o_metadata.get(o, {}).get("type", _DEFAULT_CSSTYPE)
+            q = self.chip.loc(n)
+            q.status, q.type = o_metadata[o]
 
     def _scrub_qubits(self):
         for q in self.qubits:
@@ -310,10 +281,9 @@ class LogicalTile(Grid):
     def _shift_circuit_level_coordinates(
         self, shift_function: ShiftFunction
     ) -> Circuit:
-        shifted_circuit = Circuit()
         circ_arr = []
         # NOTE - Issue with STIM where the circuit iterator does not update type exclusivity to CircuitInstructions when flattening
-        for instr in self._yield_circuit_instructions(self._circuit):
+        for instr in self._circuit:
             match instr.name:
                 case "QUBIT_COORDS":
                     circ_arr.append(
@@ -340,7 +310,7 @@ class LogicalTile(Grid):
     def assign_chip(self, chip: Chip, new_origin: Coord):
         self._chip = chip
 
-        # NOTE - duped here just so that shift_to can ignore if the shift would just move the same tile to it's current position
+        # shift_by even for a zero shift, which shift_to skips: it selects the qubits
         x0, y0 = self.origin
         x1, y1 = new_origin
         self.shift_by(int(x1 - x0), int(y1 - y0))
@@ -365,14 +335,11 @@ class LogicalTile(Grid):
     def reset(self) -> None:
         """Resets the tile back to uninitialized state, removing it from any active chip and housekeeping qubit statuses."""
         self._scrub_qubits()
-        # A reset tile holds no chip qubits, so the next placement starts clean rather
-        # than transferring statuses from sites on a chip it no longer belongs to.
+        # A reset tile holds no chip qubits, so a re-placement transfers no statuses.
         # TODO - remove _c2i as a property and just use extract_c2i_map when necessary. It could technically save time to not have to remake the map everytime but
         #       it's hardly being used as is except just to keep track of updating it when necessary so lil bit of a headache for no purpose as is
-        # The origin follows the circuit back too: `origin == circuit_origin` is the
-        # invariant every shift preserves, and a re-placement computes its shift from
-        # `origin`, so leaving it at the last placement would move the base circuit
-        # by a stale offset.
+        # The origin follows the circuit back: every shift preserves
+        # `origin == circuit_origin`, and a re-placement shifts from `origin`.
         base = self._base_circuit.copy()
         self._update(new_circuit=base, new_qubits={}, new_origin=self._origin_of(base))
         self._chip = None
@@ -384,15 +351,15 @@ class LogicalTile(Grid):
     # TODO - at some point, just need to start tracking the shifts while only making the shifts on the returned object (i.e., when the circuit is "compiled")
     def shift_by(self, x: int, y: int):
         """Shifts the current tile within the chip by `x` spaces left or right and y units up or down. A (x, y) shift is valid IFF x%2 == y%2."""
-
-        new_footprint = self.footprint_for(
+        new_origin, new_bound = self.footprint_for(
             (self.origin[0] + x, self.origin[1] + y), self.length, self.height
         )
-        new_origin, new_bound = new_footprint
 
-        # The chip's placement rules, discounting the region this tile already holds so
-        # it is not rejected for overlapping itself. A shift of a placed tile is always
-        # a programming error when rejected, so every rejection raises.
+        def shift(*coords) -> Coord:
+            return (coords[0] + x, coords[1] + y)
+
+        # The region this tile already holds is discounted so it does not overlap
+        # itself. A rejected shift of a placed tile is a programming error: it raises.
         rejection = self.chip.placement_rejection(
             self, new_origin, ignoring=(self.origin, self.bound)
         )
@@ -402,22 +369,13 @@ class LogicalTile(Grid):
             )
             raise ValueError(f"Invalid shift by ({x}, {y}). {rejection.reason}")
 
-        new_qubits = self.chip.select_rect(
-            self.origin[0] + x, self.origin[1] + y, self.bound[0] + x, self.bound[1] + y
-        )
-        new_circuit = self._shift_circuit_level_coordinates(
-            lambda *coords: (coords[0] + x, coords[1] + y)
-        )
-
-        # A translation preserves every qubit's circuit index and only moves its
-        # coordinate, so the coord->index map is the current one with each key
-        # shifted by (x, y). Compute it directly instead of re-walking the circuit.
-        new_c2i = {(cx + x, cy + y): idx for (cx, cy), idx in self._c2i.items()}
+        new_qubits = self.chip.select_rect(*new_origin, *new_bound)
+        new_circuit = self._shift_circuit_level_coordinates(shift)
+        # A translation keeps every circuit index and only moves its coordinate.
+        new_c2i = {shift(*c): idx for c, idx in self._c2i.items()}
 
         if self._qubits:
-            self._transfer_qubit_metadata(
-                self._shift_map(lambda *coords: (coords[0] + x, coords[1] + y))
-            )
+            self._transfer_qubit_metadata(self._shift_map(shift))
 
         self._update(
             new_circuit=new_circuit,
@@ -428,7 +386,7 @@ class LogicalTile(Grid):
 
     def shift_to(self, new_origin: Coord):
         """Shifts the current tile to the given origin point. A (x, y) point is valid IFF x%2 == y%2."""
-        if not (new_origin == self.origin):
+        if new_origin != self.origin:
             x0, y0 = self.origin
             x1, y1 = new_origin
             self.shift_by(int(x1 - x0), int(y1 - y0))
@@ -439,10 +397,8 @@ class LogicalTile(Grid):
 
     # TODO - make debug_tags a global configuration flag when that refactor is up
     def _inject_circuit_noise(self, debug_tags=False) -> Circuit:
-        circ_arr = []
         i2q = self._extract_i2q_map()
-        circ_arr = self._process_circuit(self._circuit, i2q, debug_tags)
-        return Circuit("\n".join(circ_arr))
+        return Circuit("\n".join(self._process_circuit(self._circuit, i2q, debug_tags)))
 
     # TODO - the non-flattening of the circuit offers speedups but limits the power of the rulesets in determining rule exclusivity, which will need to be revisted
     def _emit_channels(
@@ -465,20 +421,18 @@ class LogicalTile(Grid):
                 else rule.name
             )
             channel_targs = self._ruleset.apply_filter(c.filter, operation_targs, i2q)
-            for l in channel_targs:
+            for targs in channel_targs:
+                rate = self._ruleset.rate_for(c, targs, i2q, self.chip.find_coupler)
                 emitted.append(
                     self._format_instruction_to_str(
-                        name=c.channel,
-                        targets=l,
-                        arg=[self._ruleset.rate_for(c, l, i2q, self.chip.find_coupler)],
-                        tag=tag,
+                        name=c.channel, targets=targs, arg=[rate], tag=tag
                     )
                 )
         return emitted
 
     def _process_circuit(self, circuit, i2q, debug_tags=False) -> List[str]:
         circ_arr: List[str] = []
-        for instr in self._yield_circuit_instructions(circuit, flatten=False):
+        for instr in circuit:
             if isinstance(instr, CircuitRepeatBlock):
                 circ_arr.append(f"REPEAT {instr.repeat_count} {{")
                 circ_arr.extend(
@@ -489,28 +443,29 @@ class LogicalTile(Grid):
                 before = []
                 after = []
                 for rule in self._ruleset.rules:
-                    if instr.name == rule.operation:
-                        operation_targs = [
-                            [t.value for t in a] for a in instr.target_groups()
-                        ]  # type: ignore
-                        if self._ruleset.check_trigger(
-                            rule.trigger, operation_targs, i2q
-                        ):
-                            before.extend(
-                                self._emit_channels(
-                                    rule.before, operation_targs, i2q, rule, debug_tags
-                                )
-                            )
-                            after.extend(
-                                self._emit_channels(
-                                    rule.after, operation_targs, i2q, rule, debug_tags
-                                )
-                            )
-                            # Exclusivity is a property of a rule that *fired*: a rule
-                            # whose trigger failed has said nothing about this
-                            # instruction, so lower-priority rules still get their turn.
-                            if rule.exclusive:
-                                break
+                    if instr.name != rule.operation:
+                        continue
+                    operation_targs = [
+                        [t.value for t in a] for a in instr.target_groups()
+                    ]  # type: ignore
+                    if not self._ruleset.check_trigger(
+                        rule.trigger, operation_targs, i2q
+                    ):
+                        continue
+                    before.extend(
+                        self._emit_channels(
+                            rule.before, operation_targs, i2q, rule, debug_tags
+                        )
+                    )
+                    after.extend(
+                        self._emit_channels(
+                            rule.after, operation_targs, i2q, rule, debug_tags
+                        )
+                    )
+                    # Exclusivity is a property of a rule that *fired*: one whose
+                    # trigger failed said nothing, so lower-priority rules get a turn.
+                    if rule.exclusive:
+                        break
                 circ_arr.extend(before)
                 circ_arr.append(str(instr))
                 circ_arr.extend(after)

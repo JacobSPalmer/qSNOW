@@ -17,10 +17,7 @@ from qsnow.experiments.profiling.runs import (
     _data_dir,
     profile_label,
 )
-from qsnow.experiments.sampling import (  # noqa: F401  (re-exported for callers)
-    DEFAULT_SAMPLING_BATCH_SIZE,
-    ErrorFloorSampler,
-)
+from qsnow.experiments.sampling import DEFAULT_SAMPLING_BATCH_SIZE, ErrorFloorSampler
 from qsnow.interface.chip import Chip, LogicalTile
 from qsnow.interface.models import Coord
 
@@ -43,18 +40,11 @@ class ProfilingExp(Experiment):
         self.chip = self.chip.copy()
         super().__init__()
         if not self.profile:
-            self.profile = self._generate_profile(self.chip, self.tile)
+            self.profile = self.chip.candidate_placements(self.tile)
 
     #TODO (qol - low) make this more concise/informative
     def _default_progress_title(self) -> str:
         return f"Profiling - Tile({self.tile.spec.generator_args})"
-
-    # ------------------------------------------------------------------
-    # Profile generation
-    # ------------------------------------------------------------------
-
-    def _generate_profile(self, chip: Chip, tile: LogicalTile) -> List[Coord]:
-        return chip.candidate_placements(tile)
 
     # ------------------------------------------------------------------
     # Simulation
@@ -216,8 +206,9 @@ class ProfilingExp(Experiment):
         return runs
 
     # ------------------------------------------------------------------
-    # Simulation
+    # Display
     # ------------------------------------------------------------------
+
     def summary(self) -> Dict[str, object]:
         """Compact facts describing the experiment, for display surfaces
         (visualization headers, HTML exports, reprs)."""
@@ -263,21 +254,17 @@ class ProfilingExp(Experiment):
         }
         bounds_map = self._bounds_for_candidate_placements()
         avg_per_map = self._average_per_for_candidate_placements()
-        base_map = {
-            k: f"{k} → {bounds_map.get(k) if bounds_map.get(k) else k}"
-            for k in self.profile
-        }
-
+        base_map = {k: f"{k} → {bounds_map[k]}" for k in self.profile}
         profile = {
             loc: {
-                "base": f"{loc} → {bounds_map.get(loc) if bounds_map.get(loc) else loc}",
+                "base": base_map[loc],
                 "ler": ler_map.get(loc),
-                "bound": bounds_map.get(loc),
+                "bound": bounds_map[loc],
             }
             for loc in self.profile
         }
 
-        styles = {
+        return {
             "PER": noise_heatmap_style(
                 self.chip, desc="Heatmap of each qubit's physical error rate (PER)."
             ),
@@ -301,8 +288,6 @@ class ProfilingExp(Experiment):
                 desc="Sampled logical error rate (LER) if the tile's origin were placed at each candidate site.",
             ),
         }
-
-        return styles
 
     def show(
         self,

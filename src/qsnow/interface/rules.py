@@ -7,9 +7,6 @@ from typing import Dict, List, Literal, Optional, TypeAlias, Union
 
 from .models import Coord, Coupler, Qubit
 
-# if TYPE_CHECKING:
-#     from interface.models import Qubit, CSSType, Status
-
 # ------------------------------------------------------------------
 # Relevant gate name refs
 # ------------------------------------------------------------------
@@ -145,18 +142,17 @@ def _data_trigger(targ_indexes: List[List[int]], qubits: Dict[int, Qubit]) -> bo
 def _all_measures_trigger(
     targ_indexes: List[List[int]], qubits: Dict[int, Qubit]
 ) -> bool:
-    b = all(all(qubits.get(t, Qubit()).is_measure() for t in i) for i in targ_indexes)
-    # print(f'triggered on all_measures -> {b}')
-    return b
-    # return all(all(qubits.get(t, Qubit()).is_measure() for t in i) for i in targ_indexes)
+    return all(
+        all(qubits.get(t, Qubit()).is_measure() for t in i) for i in targ_indexes
+    )
 
 
 def _x_measures_trigger(
     targ_indexes: List[List[int]], qubits: Dict[int, Qubit]
 ) -> bool:
-    b = all(all(qubits.get(t, Qubit()).is_x_measure() for t in i) for i in targ_indexes)
-    # print(f'triggered on all_measures -> {b}')
-    return b
+    return all(
+        all(qubits.get(t, Qubit()).is_x_measure() for t in i) for i in targ_indexes
+    )
 
 
 def _z_measures_trigger(
@@ -193,13 +189,8 @@ def _active_filter(
 def _idle_filter(
     targ_indexes: List[List[int]], qubits: Dict[int, Qubit]
 ) -> List[List[int]]:
-    # print(f'{[item for sublist in targ_indexes for item in sublist]}')
-    # print(f"idle qubits:{[[k] for k in qubits if k not in [item for sublist in targ_indexes for item in sublist]]}")
-    return [
-        [k]
-        for k in qubits
-        if k not in [item for sublist in targ_indexes for item in sublist]
-    ]
+    active = {t for group in targ_indexes for t in group}
+    return [[k] for k in qubits if k not in active]
 
 
 def _all_measures_filter(

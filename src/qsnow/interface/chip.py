@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from math import isclose
@@ -127,8 +127,7 @@ class Chip(Grid):
     @classmethod
     def from_tile(cls, tile: LogicalTile):
         "Chip constructor that builds a chip fit to a specific tile"
-        l, h = tile.unit_dims
-        return cls(l, h, noise_map=None, tiles={(0, 0): tile}, lattice=tile.lattice)
+        return cls(*tile.unit_dims, tiles={(0, 0): tile}, lattice=tile.lattice)
 
     def _fill_lattice(self) -> None:
         """Populate every position the lattice puts a qubit on with a default Qubit."""
@@ -383,13 +382,9 @@ class Chip(Grid):
         If the `loc` parameter is not specified, the tile will attempt to be placed according to the origin and bound of the tile (i.e., the upperleftmost coordinate in the Stim circuits).
         If the `loc` parameter is specified, the tile will attempt to be shifted to be placed a the specified origin and cooresponding bound in respect to the now modified origin.
         """
-        # without a `loc`, try and exactly place tile using tile's origin (defaults to (0,0))
         region_origin = loc if loc else tile.origin
-
         if not self._validate_tile_placements_with_warnings(tile, region_origin):
             return False
-
-        # tile placement is valid and now modify the tile accordingly and add it to the chip
         tile.assign_chip(self, region_origin)
         self.tiles.append(tile)
         return True
@@ -489,7 +484,7 @@ class Chip(Grid):
         footprint = self.footprint_for(loc, tile.length, tile.height)
         origin, bound = footprint
 
-        if not self._validate_lattice_origin(origin):
+        if not self.lattice.is_site(origin):
             nearby = [
                 c
                 for c in self.lattice.nearest_sites(origin)
@@ -549,9 +544,6 @@ class Chip(Grid):
             raise ValueError(rejection.reason)
         warn(rejection.reason, stacklevel=3)
         return False
-
-    def _validate_lattice_origin(self, origin: Coord) -> bool:
-        return self.lattice.is_site(origin)
 
     def _validate_tile_coords_on_lattice(
         self, tile: LogicalTile, origin: Coord
@@ -687,7 +679,7 @@ class Chip(Grid):
             return (c[0] + start[0], c[1] + start[1])
 
         if not (
-            self._validate_lattice_origin(start)
+            self.lattice.is_site(start)
             and self._validate_chip_bounds(footprint)
             and all(in_parent(c) in self._qubits for c in sub.grid)
         ):
@@ -698,15 +690,7 @@ class Chip(Grid):
                 f"inside {self.origin}-{self.bound}, and hold no holes."
             )
 
-        sub.set_noise_map({c: self.loc(in_parent(c)).noise for c in sub.grid})
-        sub.set_coupler_noise_map(
-            {
-                ends: self.coupler(*map(in_parent, ends)).noise
-                for ends in sub.coupler_map
-            }
-        )
-        sub.spec.coupler_mode = self.spec.coupler_mode
-        return sub
+        return self._rates_into(sub, in_parent)
 
     def divide(self, length: int, height: int, start: Coord = (0, 0)) -> List[Chip]:
         """
@@ -752,9 +736,13 @@ class Chip(Grid):
             return (c[1], c[0])
 
         out = Chip(self.unit_dims[1], self.unit_dims[0], lattice=self.lattice)
-        out.set_noise_map({flip(c): n for c, n in self.noise_map.items()})
+        return self._rates_into(out, flip)
+
+    def _rates_into(self, out: Chip, to_self: Callable[[Coord], Coord]) -> Chip:
+        """`out` with every site and coupler at the rate of its `to_self` image here."""
+        out.set_noise_map({c: self.loc(to_self(c)).noise for c in out.grid})
         out.set_coupler_noise_map(
-            {(flip(a), flip(b)): n for (a, b), n in self.coupler_map.items()}
+            {ends: self.coupler(*map(to_self, ends)).noise for ends in out.coupler_map}
         )
         out.spec.coupler_mode = self.spec.coupler_mode
         return out

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from math import ceil, floor, log10
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple, Union
 
@@ -36,12 +36,12 @@ ColorLike = Union[str, float]
 # does not have). `_colorbar_strip_px` composes these.
 _COLORBAR_BAR_PX = 40  # plotly's 30 px bar plus its outside ticks and label gap
 _COLORBAR_PAD_PX = 16  # clearance after the widest text
-_PX_PER_PT_PER_CHAR = (
-    0.62  # sans text width per point per character (DejaVu Sans: 0.58-0.64)
-)
+# sans text width per point per character (DejaVu Sans: 0.58-0.64)
+_PX_PER_PT_PER_CHAR = 0.62
 _BOLD_FACTOR = 1.1
 _DEFAULT_FONT_PX = 12  # plotly's own default when no template sets one
 _AUTO_TICK_CHARS = 6  # e.g. "0.0004": width budget for ticks plotly chooses itself
+_HTML_TAG = re.compile(r"<[^>]+>")
 
 # Plot-area sizing. One scale covers both axes (see `_compute_geometry`), so the cap and
 # floor bound the *longer* side and the shorter one follows from the chip's aspect ratio.
@@ -66,9 +66,8 @@ _SHAPE_TYPES = {
 class QubitStyle:
     color: ColorLike = "lightgray"
     marker: str = "s"
-    size: float = (
-        0.5  # diameter in data (axis) units, so qubits scale naturally on zoom/pan
-    )
+    # diameter in data (axis) units, so qubits scale naturally on zoom/pan
+    size: float = 0.5
     alpha: float = 1.0
     edgecolor: str = "black"
     linewidths: float = 0.75
@@ -192,12 +191,16 @@ def _hovertext_format(base: str, **kwargs):
     )
 
 
+def _qubit_hovertext(qubit: Qubit, **kwargs) -> str:
+    return _hovertext_format(f"({qubit.loc[0]}, {qubit.loc[1]})", **kwargs)
+
+
 def _default_qubit_style_by_css_type(qubit: Qubit) -> QubitStyle:
     return QubitStyle(
         color=_CSS_COLORS.get(qubit.type, "lightgray"),
         alpha=_STATUS_ALPHA.get(qubit.status, 0.5),
-        custom_hovertext=_hovertext_format(
-            f"({qubit.loc[0]}, {qubit.loc[1]})",
+        custom_hovertext=_qubit_hovertext(
+            qubit,
             type=qubit.type.name,
             noise=f"{qubit.noise.p:.4f}",
         ),
@@ -208,8 +211,8 @@ def _default_qubit_style_by_status(qubit: Qubit) -> QubitStyle:
     return QubitStyle(
         color=_STATUS_COLORS.get(qubit.status, "lightgray"),
         alpha=_STATUS_ALPHA.get(qubit.status, 0.5),
-        custom_hovertext=_hovertext_format(
-            f"({qubit.loc[0]}, {qubit.loc[1]})",
+        custom_hovertext=_qubit_hovertext(
+            qubit,
             status=qubit.status.name,
             noise=f"{qubit.noise.p:.4f}",
         ),
@@ -217,7 +220,7 @@ def _default_qubit_style_by_status(qubit: Qubit) -> QubitStyle:
 
 
 def _default_logical_style(tag: Tag, **kwargs) -> LogicalStyle:
-    return LogicalStyle(title=tag.name if tag.name else None, **kwargs)
+    return LogicalStyle(title=tag.name or None, **kwargs)
 
 
 # ------------------------------------------------------------------
@@ -324,22 +327,19 @@ def noise_heatmap_style(
     forces the layer on or off.
     """
     show_couplers = _show_couplers(chip, couplers)
-    if limits:
-        cmin, cmax = limits
-    else:
-        p_values = [qubit.noise.p for qubit in chip.qubits]
-        # one shared scale: qubit and coupler p are the same quantity on the same bound,
-        # so a single colorbar reads both (and plotly allows only one per trace anyway)
-        if show_couplers:
-            p_values += [c.noise.p for c in chip.couplers]
-        cmin, cmax = min(p_values), max(p_values)
+    p_values = [qubit.noise.p for qubit in chip.qubits]
+    # one shared scale: qubit and coupler p are the same quantity on the same bound,
+    # so a single colorbar reads both (and plotly allows only one per trace anyway)
+    if show_couplers:
+        p_values += [c.noise.p for c in chip.couplers]
+    cmin, cmax = _linear_range(p_values, limits)
 
     def style_fn(qubit: Qubit) -> QubitStyle:
         # raw value; the colorscale mapping is applied trace-wide by `visualize()`
         return QubitStyle(
             color=qubit.noise.p,
-            custom_hovertext=_hovertext_format(
-                f"({qubit.loc[0]}, {qubit.loc[1]})",
+            custom_hovertext=_qubit_hovertext(
+                qubit,
                 status=qubit.status.name,
                 noise=f"{qubit.noise.p:.4f}",
             ),
@@ -413,8 +413,9 @@ def _log_colorbar(
     each raw value.
 
     The colour machinery stays linear; only the numbers handed to it are logarithms, which
-    keeps `resolve_fill` and the colorbar code free of any scale special-casing. `labelled`
-    defaults to the rule for this bar's own span; a multi-bar style passes one shared value.
+    keeps `_resolve_fill` and the colorbar code free of any scale special-casing.
+    `labelled` defaults to the rule for this bar's own span; a multi-bar style passes one
+    shared value.
     """
     if lo == hi:
         lo, hi = lo - 0.5, hi + 0.5
@@ -431,6 +432,13 @@ def _log_colorbar(
     )
     # Values at or below zero pin to the bottom of the scale rather than blowing up.
     return spec, (lambda v: log10(v) if v > 0 else lo)
+
+
+def _linear_range(
+    values: List[float], limits: Optional[Tuple[float, float]]
+) -> Tuple[float, float]:
+    """`limits`, else the min and max of `values`."""
+    return limits or (min(values), max(values))
 
 
 def _log_range(
@@ -551,12 +559,10 @@ def device_heatmap_style(
     else:
         qubit_tx = coupler_tx = lambda v: v
         qubit_bar = ColorbarSpec(
-            qubit_colorscale, *(limits or (min(qubit_p), max(qubit_p))), qubit_label
+            qubit_colorscale, *_linear_range(qubit_p, limits), qubit_label
         )
         coupler_bar = ColorbarSpec(
-            coupler_colorscale,
-            *(coupler_limits or (min(coupler_p), max(coupler_p))),
-            coupler_label,
+            coupler_colorscale, *_linear_range(coupler_p, coupler_limits), coupler_label
         )
 
     qubit_bar.title_side = coupler_bar.title_side = look["title_side"]
@@ -568,8 +574,8 @@ def device_heatmap_style(
             size=look["size"],
             edgecolor=look["edgecolor"],
             linewidths=look["linewidths"],
-            custom_hovertext=_hovertext_format(
-                f"({qubit.loc[0]}, {qubit.loc[1]})",
+            custom_hovertext=_qubit_hovertext(
+                qubit,
                 status=qubit.status.name,
                 # 4 significant figures, not 4 decimals: this style exists to show the
                 # sub-1e-4 rates that `:.4f` would flatten to '0.0000'.
@@ -617,17 +623,13 @@ def coupler_heatmap_style(
     The mirror of `noise_heatmap_style` for the edge layer: use it when the couplers are
     the subject rather than context.
     """
-    if limits:
-        cmin, cmax = limits
-    else:
-        p_values = [c.noise.p for c in chip.couplers] or [0.0]
-        cmin, cmax = min(p_values), max(p_values)
+    cmin, cmax = _linear_range([c.noise.p for c in chip.couplers] or [0.0], limits)
 
     def style_fn(qubit: Qubit) -> QubitStyle:
         return QubitStyle(
             color="lightgray",
-            custom_hovertext=_hovertext_format(
-                f"({qubit.loc[0]}, {qubit.loc[1]})",
+            custom_hovertext=_qubit_hovertext(
+                qubit,
                 status=qubit.status.name,
                 noise=f"{qubit.noise.p:.4f}",
             ),
@@ -656,15 +658,14 @@ def packing_profile_style(
 ):
     def style_fn(qubit: Qubit) -> QubitStyle:
         profile = profiles.get(qubit.loc, {})
-        valid = True if profile else False
+        valid = bool(profile)
+        base = f"{(qubit.loc[0], qubit.loc[1])}"
         return QubitStyle(
             color="pink" if valid else "lightgray",
             custom_hovertext=_hovertext_format(
-                base=f"{(qubit.loc[0], qubit.loc[1])} -> {profile.get('bound')}"
-                if valid
-                else f"{(qubit.loc[0], qubit.loc[1])}",
+                base=f"{base} -> {profile.get('bound')}" if valid else base,
                 valid=valid,
-                ler=profile.get("ler", None),
+                ler=profile.get("ler"),
             ),
         )
 
@@ -682,44 +683,31 @@ def custom_heatmap_style(
     additional_hovertext: Optional[Dict[str, Dict[Coord, Any]]] = None,
     desc: Optional[str] = None,
 ) -> VisualizationStyle:
-    if limits:
-        cmin, cmax = limits
-    elif float_map:
-        cmin, cmax = min(float_map.values()), max(float_map.values())
-    else:
+    if not (limits or float_map):
         raise ValueError(
             "custom_heatmap_style requires a non-empty `float_map` or explicit `limits`."
         )
+    cmin, cmax = _linear_range(list(float_map.values()), limits)
 
     def qubit_style_fn(qubit: Qubit) -> QubitStyle:
-        # raw value; the colorscale mapping is applied trace-wide by `visualize()`
-        if qubit.loc:
-            heatmap_val = float_map.get(qubit.loc)
-            hovertext_dict = {
-                float_label: f"{heatmap_val:.4f}" if heatmap_val is not None else None
-            }
-
-            if additional_hovertext:
-                for attr_title, attr_map in additional_hovertext.items():
-                    attr_val = attr_map.get(qubit.loc, None)
-                    if attr_val:
-                        attr_val = (
-                            f"{attr_val:.4f}"
-                            if isinstance(attr_val, float)
-                            else attr_val
-                        )
-                    hovertext_dict |= {attr_title: attr_val}
-
-            base = (
-                hovertext_dict.pop("base", None) or f"({qubit.loc[0]}, {qubit.loc[1]})"
-            )
-
-            return QubitStyle(
-                color=heatmap_val if heatmap_val is not None else "lightgray",
-                custom_hovertext=_hovertext_format(base=base, **hovertext_dict),
-            )
-        else:
+        if not qubit.loc:
             raise AttributeError("Qubit must have location in order to be visualized.")
+        # raw value; the colorscale mapping is applied trace-wide by `visualize()`
+        heatmap_val = float_map.get(qubit.loc)
+        hovertext_dict = {
+            float_label: f"{heatmap_val:.4f}" if heatmap_val is not None else None
+        }
+        for attr_title, attr_map in (additional_hovertext or {}).items():
+            attr_val = attr_map.get(qubit.loc)
+            if attr_val and isinstance(attr_val, float):
+                attr_val = f"{attr_val:.4f}"
+            hovertext_dict[attr_title] = attr_val
+
+        base = hovertext_dict.pop("base", None) or f"({qubit.loc[0]}, {qubit.loc[1]})"
+        return QubitStyle(
+            color=heatmap_val if heatmap_val is not None else "lightgray",
+            custom_hovertext=_hovertext_format(base=base, **hovertext_dict),
+        )
 
     return VisualizationStyle(
         style_fn=qubit_style_fn,
@@ -729,7 +717,6 @@ def custom_heatmap_style(
             cmax=cmax,
             label=colorbar_label or float_label,
         ),
-        logical_style=None,
         desc=desc,
     )
 
@@ -741,11 +728,10 @@ def area_selection_style(
     desc: Optional[str] = None,
 ):
     def style_fn(qubit: Qubit) -> QubitStyle:
-        selected = selection.get(qubit.loc, None)
         return QubitStyle(
-            color="red" if selected else "lightgray",
-            custom_hovertext=_hovertext_format(
-                f"({qubit.loc[0]}, {qubit.loc[1]})",
+            color="red" if selection.get(qubit.loc) else "lightgray",
+            custom_hovertext=_qubit_hovertext(
+                qubit,
                 status=qubit.status.name,
                 type=qubit.type.name,
             ),
@@ -786,8 +772,8 @@ def module_style(quilt: QuiltedChip, desc: Optional[str] = None) -> Visualizatio
         module = offset_of[id(quilt.locate(qubit.loc)[0])]
         return QubitStyle(
             color=fill[module],
-            custom_hovertext=_hovertext_format(
-                f"({qubit.loc[0]}, {qubit.loc[1]})",
+            custom_hovertext=_qubit_hovertext(
+                qubit,
                 module=module,
                 status=qubit.status.name,
                 noise=f"{qubit.noise.p:.4f}",
@@ -817,20 +803,17 @@ def _discrete_colormap_fn(
     n_range: Tuple[int, int], palette: Optional[List[str]] = None
 ) -> Callable[[int], str]:
     """Map an integer index within `n_range` to a discrete color sampled from `palette`."""
-    resolved_palette: List[str]
     if palette is None:
         from plotly.colors import qualitative
 
-        resolved_palette = qualitative.Set1
-    else:
-        resolved_palette = palette
+        palette = qualitative.Set1
 
     lo, hi = n_range
     span = max(hi - lo, 1)
 
     def color_fn(i: int) -> str:
-        idx = int((i - lo) / span * (len(resolved_palette) - 1)) % len(resolved_palette)
-        return resolved_palette[idx]
+        idx = int((i - lo) / span * (len(palette) - 1)) % len(palette)
+        return palette[idx]
 
     return color_fn
 
@@ -891,7 +874,7 @@ def _font_px() -> int:
 
 def _text_px(text: str, font_px: int, *, bold: bool = False) -> int:
     """Estimated rendered width of `text` (HTML tags stripped) at `font_px`."""
-    plain = re.sub(r"<[^>]+>", "", text)
+    plain = _HTML_TAG.sub("", text)
     return ceil(
         _PX_PER_PT_PER_CHAR * font_px * len(plain) * (_BOLD_FACTOR if bold else 1.0)
     )
@@ -905,7 +888,7 @@ def _colorbar_strip_px(bar: ColorbarSpec, font_px: int) -> int:
     adds one line height to the right of the labels.
     """
     label_chars = max(
-        (len(re.sub(r"<[^>]+>", "", t)) for t in bar.ticktext or []),
+        (len(_HTML_TAG.sub("", t)) for t in bar.ticktext or []),
         default=_AUTO_TICK_CHARS,
     )
     labels_px = _COLORBAR_BAR_PX + ceil(_PX_PER_PT_PER_CHAR * font_px * label_chars)
@@ -927,49 +910,39 @@ def _style_strips(style: VisualizationStyle, font_px: int) -> List[int]:
 def _compute_geometry(
     chip: Chip, colorbar_strips: Sequence[int] = (), *, extra_top_margin: int = 0
 ) -> _LayoutGeometry:
-    ## Misc. Colorbar Spacing Configuration ##
-
-    # NOTE - Reserve a fixed pixel strip for the pesky lil colorbar explicitly and pin the plot domain so it never needs to encroach.
     # TODO - this still is not fit flush to the side of the plot like it ideally should
-    base_margin = 40
-    margin_l, margin_r, margin_b = base_margin, base_margin, base_margin
-    margin_t = base_margin + 20 + extra_top_margin
+    margin = 40
+    margin_t = margin + 20 + extra_top_margin
 
     # One px-per-coordinate scale for both axes, sized off the longer side, so the plot
     # area's aspect matches the data's and plotly's scaleanchor has nothing to reconcile.
-    # Clamping each axis independently (as this used to) collapsed the frame to a square
-    # whenever both sides saturated the same bound - which on a checkerboard chip, whose
-    # coordinate span is `pitch` times its unit extent, was essentially always.
     span_x, span_y = _axis_spans(chip)
     longest = max(span_x, span_y)
     fig_px = min(_MAX_FIG_PX, max(_MIN_FIG_PX, longest * _PX_PER_COORD))
-    scale = (fig_px - 2 * base_margin) / longest
+    scale = (fig_px - 2 * margin) / longest
     plot_px_width = round(span_x * scale)
-    plot_px_height = round(span_y * scale)
-    base_width = plot_px_width + margin_l + margin_r
-    fig_height = plot_px_height + margin_t + margin_b
+    fig_height = round(span_y * scale) + margin_t + margin
     colorbar_px = sum(colorbar_strips)
     total_px = plot_px_width + colorbar_px
-    domain_frac = plot_px_width / total_px
     # each strip starts where the previous one ends, in paper fraction
     edges, x = [], plot_px_width
     for strip in colorbar_strips:
         edges.append(x / total_px)
         x += strip
 
-    # NOTE - Colorbar `y`/`len` are in *paper* fraction (the whole figure, margins included), not the
-    # cartesian plot's own domain - so without this, the bar overshoots top/bottom by the margins.
-    colorbar_bottom_frac = margin_b / fig_height
+    # Colorbar `y`/`len` are in *paper* fraction (the whole figure, margins included),
+    # not the plot's own domain, or the bar would overshoot by the margins.
+    colorbar_bottom_frac = margin / fig_height
     colorbar_top_frac = 1 - margin_t / fig_height
     return _LayoutGeometry(
-        margin_l=margin_l,
-        margin_r=margin_r,
+        margin_l=margin,
+        margin_r=margin,
         margin_t=margin_t,
-        margin_b=margin_b,
-        base_width=base_width,
+        margin_b=margin,
+        base_width=plot_px_width + 2 * margin,
         fig_height=fig_height,
         colorbar_px=colorbar_px,
-        domain_frac=domain_frac,
+        domain_frac=plot_px_width / total_px,
         colorbar_x=tuple(edges),
         colorbar_y=(colorbar_bottom_frac + colorbar_top_frac) / 2,
         colorbar_len=colorbar_top_frac - colorbar_bottom_frac,
@@ -1018,6 +991,113 @@ def _outline_rect(
     )
 
 
+def _line_shape(
+    ends: CouplerKey, line: Dict[str, Any], opacity: float
+) -> Dict[str, Any]:
+    """The line shape drawn between the two `ends` of a coupler."""
+    (x0, y0), (x1, y1) = ends
+    return dict(
+        type="line",
+        x0=x0,
+        y0=y0,
+        x1=x1,
+        y1=y1,
+        line=line,
+        opacity=opacity,
+        layer="above",
+    )
+
+
+def _resolve_fill(color: ColorLike, bar: Optional[ColorbarSpec]) -> ColorLike:
+    """Map a style's raw value onto a concrete color via `bar`.
+
+    Done in python rather than by plotly because the visible marks are layout shapes,
+    which take a literal `fillcolor`; the colorbar legend is drawn separately off the
+    invisible hover trace.
+    """
+    from plotly.colors import sample_colorscale
+
+    if bar is None or isinstance(color, str):
+        return color
+    span = bar.cmax - bar.cmin
+    norm = (float(color) - bar.cmin) / span if span else 0.5
+    return sample_colorscale(bar.colorscale, [max(0.0, min(1.0, norm))])[0]
+
+
+def _hover_marker(
+    bar: Optional[ColorbarSpec], values, geometry: _LayoutGeometry, slot: int
+) -> Dict[str, object]:
+    """An invisible marker spec that renders colorbar `slot` for `bar`, if any."""
+    marker: Dict[str, object] = dict(size=20, opacity=0)
+    if bar is None:
+        return marker
+    colorbar = dict(
+        title=dict(text=bar.label, side=bar.title_side),
+        x=geometry.colorbar_x[slot],
+        xanchor="left",
+        y=geometry.colorbar_y,
+        yanchor="middle",
+        len=geometry.colorbar_len,
+    )
+    if bar.tickvals is not None:
+        # `ticks="outside"`: plotly's colorbar default draws no tick marks, and the
+        # unlabelled sub-decade positions would then be invisible
+        colorbar.update(
+            tickmode="array",
+            tickvals=bar.tickvals,
+            ticktext=bar.ticktext,
+            ticks="outside",
+        )
+    marker.update(
+        color=values,
+        colorscale=bar.colorscale,
+        cmin=bar.cmin,
+        cmax=bar.cmax,
+        colorbar=colorbar,
+        showscale=True,
+    )
+    return marker
+
+
+@dataclass
+class _HoverPoints:
+    """The invisible markers of one hover trace, one per drawn mark.
+
+    Shapes cannot carry hover, so each mark gets a marker at its centre instead. Its raw
+    style color keys the trace's colorbar, or tints its hover box when there is none.
+    """
+
+    x: List[float] = field(default_factory=list)
+    y: List[float] = field(default_factory=list)
+    colors: List[ColorLike] = field(default_factory=list)
+    text: List[Optional[str]] = field(default_factory=list)
+
+    def add(self, x: float, y: float, color: ColorLike, text: Optional[str]) -> None:
+        self.x.append(x)
+        self.y.append(y)
+        self.colors.append(color)
+        self.text.append(text)
+
+    def trace(
+        self,
+        name: str,
+        bar: Optional[ColorbarSpec],
+        geometry: _LayoutGeometry,
+        slot: int = 0,
+        hoverlabel: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        return dict(
+            x=self.x,
+            y=self.y,
+            mode="markers",
+            marker=_hover_marker(bar, self.colors, geometry, slot),
+            hovertext=self.text,
+            hoverinfo="text",
+            name=name,
+            hoverlabel=hoverlabel,
+        )
+
+
 def _build_style_layer(
     chip: Chip,
     style: VisualizationStyle,
@@ -1026,22 +1106,6 @@ def _build_style_layer(
     logical_color_gradient: bool = False,
     name: str = "qubits",
 ) -> _StyleLayer:
-    from plotly.colors import sample_colorscale
-
-    def resolve_fill(color: ColorLike, bar: Optional[ColorbarSpec] = None) -> ColorLike:
-        """Map a style's raw value onto a concrete color via the style's colorbar.
-
-        Done in python rather than by plotly because the visible marks are layout shapes,
-        which take a literal `fillcolor`; the colorbar legend is drawn separately off the
-        invisible hover trace.
-        """
-        bar = bar if bar is not None else style.colorbar
-        if bar is None or isinstance(color, str):
-            return color
-        span = bar.cmax - bar.cmin
-        norm = (float(color) - bar.cmin) / span if span else 0.5
-        return sample_colorscale(bar.colorscale, [max(0.0, min(1.0, norm))])[0]
-
     ## Coupler Style Configuration ##
     # Built first so the edge lines sit at the head of the shape list and therefore render
     # *beneath* the qubit marks - plotly draws shapes in list order. Skipped entirely when
@@ -1049,67 +1113,30 @@ def _build_style_layer(
     coupler_shapes: List[Dict[str, Any]] = []
     # Casings precede every coupler line, so none is drawn over a neighbouring coupler.
     casing_shapes: List[Dict[str, Any]] = []
-    xs, ys, raw_colors, fillcolors, hovertext = [], [], [], [], []
-    # A coupler layer with its own scale needs its own trace to carry its own colorbar,
-    # so its hover points are kept apart; otherwise they ride the qubit trace.
-    c_xs, c_ys, c_raw, c_fills, c_hover = [], [], [], [], []
+    qubit_points = _HoverPoints()
+    # A coupler layer with its own scale needs its own trace to carry its own colorbar;
+    # otherwise its hover points ride the qubit trace.
     coupler_bar = style.coupler_colorbar
+    coupler_points = _HoverPoints() if coupler_bar is not None else qubit_points
     if style.coupler_style is not None:
         for coupler in chip.couplers:
             cs = style.coupler_style(coupler)
-            (x0, y0), (x1, y1) = coupler.ends
-            linecolor = resolve_fill(cs.color, coupler_bar)
             if cs.casing is not None:
-                casing_shapes.append(
-                    dict(
-                        type="line",
-                        x0=x0,
-                        y0=y0,
-                        x1=x1,
-                        y1=y1,
-                        line=dict(
-                            color=cs.casing.color,
-                            width=cs.width + 2 * cs.casing.margin,
-                            dash=cs.casing.dash,
-                        ),
-                        opacity=cs.alpha,
-                        layer="above",
-                    )
+                casing = dict(
+                    color=cs.casing.color,
+                    width=cs.width + 2 * cs.casing.margin,
+                    dash=cs.casing.dash,
                 )
-
-            coupler_shapes.append(
-                dict(
-                    type="line",
-                    x0=x0,
-                    y0=y0,
-                    x1=x1,
-                    y1=y1,
-                    line=dict(color=linecolor, width=cs.width),
-                    opacity=cs.alpha,
-                    layer="above",
-                )
+                casing_shapes.append(_line_shape(coupler.ends, casing, cs.alpha))
+            line = dict(
+                color=_resolve_fill(cs.color, coupler_bar or style.colorbar),
+                width=cs.width,
             )
-
-            # Shapes cannot carry hover, so couplers ride the same invisible marker trace
-            # the qubits already use - anchored at the edge midpoint. Keeping them in that
-            # one trace is what preserves the one-trace-per-style contract that
-            # `visualize_interactive`'s visibility array indexes on.
-            mx, my = coupler.midpoint
-            if coupler_bar is not None:
-                c_xs.append(mx)
-                c_ys.append(my)
-                c_raw.append(cs.color)
-                c_fills.append(linecolor)
-                c_hover.append(cs.custom_hovertext)
-            else:
-                xs.append(mx)
-                ys.append(my)
-                raw_colors.append(cs.color if style.colorbar is not None else 0)
-                fillcolors.append(linecolor)
-                hovertext.append(cs.custom_hovertext)
+            coupler_shapes.append(_line_shape(coupler.ends, line, cs.alpha))
+            coupler_points.add(*coupler.midpoint, cs.color, cs.custom_hovertext)
 
     ## Qubit Style Configuration ##
-    shapes: List[Dict[str, Any]] = casing_shapes + coupler_shapes
+    shapes = casing_shapes + coupler_shapes
     qubit_fill: Dict[Coord, ColorLike] = {}
     for qubit in chip.qubits:
         if not qubit.loc:
@@ -1118,8 +1145,7 @@ def _build_style_layer(
             )
         x, y = qubit.loc
         s = style.style_fn(qubit)
-
-        fillcolor = resolve_fill(s.color)
+        fillcolor = _resolve_fill(s.color, style.colorbar)
         qubit_fill[(x, y)] = fillcolor
 
         r = s.size / 2
@@ -1136,84 +1162,21 @@ def _build_style_layer(
                 layer="above",
             )
         )
+        qubit_points.add(x, y, s.color, s.custom_hovertext)
 
-        xs.append(x)
-        ys.append(y)
-        raw_colors.append(s.color if style.colorbar is not None else 0)
-        fillcolors.append(fillcolor)
-        hovertext.append(s.custom_hovertext)
-
-    def hover_marker_for(
-        bar: Optional[ColorbarSpec], values, slot: int
-    ) -> Dict[str, object]:
-        """An invisible marker spec that renders colorbar `slot` for `bar`, if any."""
-        marker: Dict[str, object] = dict(size=20, opacity=0)
-        if bar is None:
-            return marker
-        colorbar = dict(
-            title=dict(text=bar.label, side=bar.title_side),
-            x=geometry.colorbar_x[slot],
-            xanchor="left",
-            y=geometry.colorbar_y,
-            yanchor="middle",
-            len=geometry.colorbar_len,
-        )
-        if bar.tickvals is not None:
-            # `ticks="outside"`: plotly's colorbar default draws no tick marks, and the
-            # unlabelled sub-decade positions would then be invisible
-            colorbar.update(
-                tickmode="array",
-                tickvals=bar.tickvals,
-                ticktext=bar.ticktext,
-                ticks="outside",
-            )
-        marker.update(
-            color=values,
-            colorscale=bar.colorscale,
-            cmin=bar.cmin,
-            cmax=bar.cmax,
-            colorbar=colorbar,
-            showscale=True,
-        )
-        return marker
-
-    hover_marker = hover_marker_for(style.colorbar, raw_colors, 0)
-
-    ## Qubit Hover Box Configuration ##
-    # In the default (non-colorbar) style, tint each hover box to match its qubit's fill color.
+    ## Hover Trace Configuration ##
+    # Without a colorbar, tint each hover box to match its qubit's fill color.
     hoverlabel = (
         None
         if style.colorbar is not None
-        else dict(bgcolor=fillcolors, font=dict(color="black"))
+        else dict(bgcolor=qubit_points.colors, font=dict(color="black"))
     )
-
-    traces: List[Dict[str, Any]] = [
-        dict(
-            x=xs,
-            y=ys,
-            mode="markers",
-            marker=hover_marker,
-            hovertext=hovertext,
-            hoverinfo="text",
-            name=name,
-            hoverlabel=hoverlabel,
-        )
-    ]
+    traces = [qubit_points.trace(name, style.colorbar, geometry, hoverlabel=hoverlabel)]
     if coupler_bar is not None:
         # The coupler colorbar takes the slot after the qubit one, when that exists.
+        slot = 1 if style.colorbar is not None else 0
         traces.append(
-            dict(
-                x=c_xs,
-                y=c_ys,
-                mode="markers",
-                marker=hover_marker_for(
-                    coupler_bar, c_raw, 1 if style.colorbar is not None else 0
-                ),
-                hovertext=c_hover,
-                hoverinfo="text",
-                name=f"{name} couplers",
-                hoverlabel=None,
-            )
+            coupler_points.trace(f"{name} couplers", coupler_bar, geometry, slot)
         )
 
     ## Qubit Label Configuration ##
@@ -1256,9 +1219,9 @@ def _build_style_layer(
             )
 
     ## Logical Tiling Configuration ##
-    if chip.tiles and style.logical_style is not None:
+    if style.logical_style is not None:
         edgecolor_fn = _discrete_colormap_fn((3, 17))
-        for i, tile in enumerate(chip.tiles, start=0):
+        for i, tile in enumerate(chip.tiles):
             ls = style.logical_style(tile.tag)
             if logical_color_gradient:
                 ls.edgecolor = edgecolor_fn(i)
@@ -1293,32 +1256,20 @@ def _build_style_layer(
 
 
 def _apply_frame(fig: Figure, chip: Chip, geometry: _LayoutGeometry) -> None:
-    ## Axis and Layout Configuration ##
     x_range, y_range = _axis_ranges(chip)
+    axis = dict(
+        dtick=1,
+        showgrid=True,
+        zeroline=True,
+        showline=True,
+        linecolor="black",
+        linewidth=1,
+        mirror=True,
+    )
     fig.update_xaxes(
-        side="top",
-        dtick=1,
-        showgrid=True,
-        zeroline=True,
-        range=x_range,
-        domain=[0, geometry.domain_frac],
-        showline=True,
-        linecolor="black",
-        linewidth=1,
-        mirror=True,
+        side="top", range=x_range, domain=[0, geometry.domain_frac], **axis
     )
-    fig.update_yaxes(
-        dtick=1,
-        showgrid=True,
-        zeroline=True,
-        range=y_range,
-        scaleanchor="x",
-        scaleratio=1,
-        showline=True,
-        linecolor="black",
-        linewidth=1,
-        mirror=True,
-    )
+    fig.update_yaxes(range=y_range, scaleanchor="x", scaleratio=1, **axis)
     fig.update_layout(
         width=geometry.base_width + geometry.colorbar_px,
         height=geometry.fig_height,

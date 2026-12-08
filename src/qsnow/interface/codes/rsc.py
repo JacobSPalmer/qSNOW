@@ -61,7 +61,7 @@ class SCTile(LogicalTile):
         which also avoids `CircuitRepeatBlock`, that has no `.name`.
         """
         i2c = self._circuit.get_final_qubit_coordinates()
-        for instr in self._yield_circuit_instructions(self._circuit):
+        for instr in self._circuit:
             if instr.name == operation:
                 return {
                     (i2c[t.value][0], i2c[t.value][1]): t.value
@@ -81,9 +81,7 @@ class SCTile(LogicalTile):
                 "instruction, so the stabilizer ancillas cannot be identified."
             )
         x_measures = self._first_op_coords("H")
-        z_measures = {
-            k: all_measures[k] for k in all_measures.keys() - x_measures.keys()
-        }
+        z_measures = all_measures.keys() - x_measures.keys()
 
         for q in self.qubits:
             if q.loc in x_measures:
