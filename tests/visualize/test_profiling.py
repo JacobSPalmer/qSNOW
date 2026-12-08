@@ -87,7 +87,7 @@ class TestEcdf:
 
 def _cdf(data_root, **kwargs):
     """`ler_cdf` in its quiet, figure-returning form, for asserting on the plot."""
-    return ler_cdf(DISTANCES, data_root, verbose=False, show=False, **kwargs)
+    return ler_cdf(DISTANCES, data_root, show=False, **kwargs)
 
 
 def _histo(data_root, **kwargs):
@@ -540,7 +540,7 @@ class TestBaselineLegend:
         assert "Distance 3" in out and "Distance 5" in out
         assert "Chip(mean=" in out
 
-    def test_quiet_when_verbose_off(self, data_root, capsys):
+    def test_quiet_by_default(self, data_root, capsys):
         _cdf(data_root)
 
         assert capsys.readouterr().out == ""

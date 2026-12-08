@@ -462,7 +462,7 @@ def ler_cdf(
     title: bool = True,
     add_title: str = "",
     dpi: Optional[int] = None,
-    verbose: bool = True,
+    verbose: bool = False,
     save: Optional[PathLike] = None,
     show: bool = True,
 ) -> Optional[Figure]:
@@ -789,7 +789,7 @@ def ler_table(
     baseline_set: Optional[ProfileRunSet] = None,
     bad: float = 0.005,
     labels: Optional[Tuple[str, str]] = None,
-    verbose: bool = True,
+    verbose: bool = False,
     explain: bool = False,
 ) -> List[Dict[str, Any]]:
     """How LER varies across placements on the profiled chip versus its baseline.

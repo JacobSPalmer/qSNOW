@@ -1015,7 +1015,7 @@ class TestExportTimestamps:
         chip.generate_noise(Uniform(0.03))
         export_flake(chip, label="run")
 
-        restored = import_latest("chip_run", silent=True)
+        restored = import_latest("chip_run")
 
         assert {q.noise.p for q in restored.grid.values()} == {0.03}
 

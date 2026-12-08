@@ -853,22 +853,20 @@ def summarize_exports(
     return summary
 
 
-def import_latest(
-    pattern: str = "*", kind: Optional[str] = None, *, silent: bool = False
-) -> Any:
-    """
-    Import the most recent export whose filename matches `pattern`. If `silent` is true, no print message will be shown (useful for
-    internal operations that rely on this method to not overwhelm.)
+def import_latest(pattern: str = "*", kind: Optional[str] = None) -> Any:
+    """Import the most recent export whose filename matches `pattern`.
+
+    The chosen path is logged at INFO level.
 
     Examples: `import_latest("chip")`, `import_latest("rsc*d3", kind="tiles")`.
+
+    Raises:
+        FileNotFoundError: If no export under the data root matches.
     """
     matches = list_exports(pattern, kind)
     if not matches:
         raise FileNotFoundError(
             f"No flakes matching '{pattern}'{f' in {kind}/' if kind else ''} under {get_data_dir()}/."
         )
-    if not silent:
-        print(
-            f"Found {len(matches)} matching flakes...\nImporting flake at {matches[0]}"
-        )
+    logger.info("Importing %s (newest of %d matches)", matches[0], len(matches))
     return import_flake(matches[0])
