@@ -240,6 +240,60 @@ class TestMainValidation:
         )
         assert code == 2
 
+    def test_the_default_model_without_a_deviation_is_a_parser_error(self):
+        assert self._main(["--location", "0.01", "--distances", "3"]) == 2
+
+    def test_a_coupler_model_without_a_deviation_is_a_parser_error(self):
+        code = self._main(
+            [
+                "--location",
+                "0.01",
+                "--deviation",
+                "0.002",
+                "--distances",
+                "3",
+                "--coupler_model",
+                "gaussian",
+                "--coupler_location",
+                "0.05",
+            ]
+        )
+        assert code == 2
+
+    def test_unreadable_boolean_flag_is_a_parser_error(self):
+        code = self._main(
+            ["--location", "0.01", "--distances", "3", "--save_config", "maybe"]
+        )
+        assert code == 2
+
+    def test_boolean_flags_read_false_as_false(self, monkeypatch):
+        """Saved configs write booleans as `True`/`False`; `False` must switch the flag
+        off rather than read as a non-empty, truthy string."""
+        saved = []
+        monkeypatch.setattr(
+            "qsnow.cli.run_and_serialize_profiling_experiment",
+            lambda chip, **kwargs: chip,
+        )
+        monkeypatch.setattr(
+            "qsnow.cli.save_configuration", lambda *args: saved.append(args)
+        )
+        main(
+            [
+                "profile",
+                "--location",
+                "0.01",
+                "--deviation",
+                "0.002",
+                "--distances",
+                "3",
+                "--save_config",
+                "False",
+                "--logger",
+                "False",
+            ]
+        )
+        assert saved == []
+
     def test_correlation_outside_unit_interval_is_a_parser_error(self, monkeypatch):
         # `--mean` on purpose: the alias saved configs still use must keep parsing
         code = self._main(

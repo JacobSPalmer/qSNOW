@@ -43,6 +43,20 @@ class TestRecipe:
     def test_round_trips_through_its_record(self, dist):
         assert NoiseDistribution.from_dict(dist.as_dict()) == dist
 
+    @pytest.mark.parametrize(
+        "build",
+        [
+            lambda d: RandomGaussian(0.01, d),
+            lambda d: NormalContour(0.01, d),
+            lambda d: SkewContour(0.01, d, 1.5),
+            lambda d: LogSkewContour(0.02, d, 1.2),
+        ],
+    )
+    @pytest.mark.parametrize("deviation", [0.0, -0.001])
+    def test_non_positive_deviation_is_rejected_at_construction(self, build, deviation):
+        with pytest.raises(ValueError, match="positive deviation"):
+            build(deviation)
+
     def test_record_names_match_the_historic_labels(self):
         assert RandomGaussian(0.01, 0.002).as_dict()["name"] == "gaussian"
         assert NormalContour(0.01, 0.003).as_dict()["name"] == "normal contour"

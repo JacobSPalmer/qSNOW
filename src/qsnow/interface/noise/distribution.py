@@ -143,6 +143,12 @@ class NoiseDistribution(ABC):
     seed: Optional[int] = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
+        deviation = getattr(self, "deviation", None)
+        if deviation is not None and not deviation > 0:
+            raise ValueError(
+                f"{type(self).__name__} needs a positive deviation, given {deviation}; "
+                "Uniform(p) gives every component the same rate."
+            )
         if self.randomized and self.seed is None:
             self.seed = _fresh_seed()
 

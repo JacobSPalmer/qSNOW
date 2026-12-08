@@ -187,6 +187,14 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             return None
         return int(value)
 
+    def bool_flag(value):
+        # a saved config writes booleans as True/False; bool("False") would be True
+        if value.lower() in ("true", "yes", "1"):
+            return True
+        if value.lower() in ("false", "no", "0"):
+            return False
+        raise argparse.ArgumentTypeError(f"expected True or False, given {value!r}")
+
     def str_or_none(value):
         # a hand-written config may spell an absent optional as the literal "None"
         return None if value == "None" else value
@@ -362,14 +370,14 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     )
     profile.add_argument(
         "--logger",
-        type=bool,
+        type=bool_flag,
         required=False,
         default=True,
         help="Show additional logging information along progress info.",
     )
     profile.add_argument(
         "--save_config",
-        type=bool,
+        type=bool_flag,
         required=False,
         default=False,
         help="Exports the command arguements to a reusable <name>_config.txt file that can be used to identically run the experiment.",
@@ -390,6 +398,22 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         profile.error(
             "--coupler_location is required when --coupler_model is not derived."
         )
+
+    if not args.chip:
+        try:
+            distribution_from_flags(
+                args.model, args.location, args.deviation, args.skew, args.center
+            )
+            if args.coupler_model != DERIVED:
+                distribution_from_flags(
+                    args.coupler_model,
+                    args.coupler_location,
+                    args.coupler_deviation,
+                    args.coupler_skew,
+                    args.coupler_center,
+                )
+        except ValueError as error:
+            profile.error(str(error))
 
     if args.logger:
         logging.basicConfig(level=logging.INFO)
