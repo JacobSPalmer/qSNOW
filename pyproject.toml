@@ -47,7 +47,7 @@ Changelog = "https://github.com/JacobSPalmer/qSNOW/blob/main/CHANGELOG.md"
 qsnow = "qsnow.cli:main"
 
 [project.optional-dependencies]
-notebook = ["ipywidgets>=8.0", "ipykernel>=6.25", "kaleido>=1.0"]
+notebook = ["ipywidgets>=8.0", "ipykernel>=6.25"]
 dev = ["qsnow[notebook]", "ruff"]
 test = ["pytest>=8.0", "pytest-cov>=5.0", "qsnow[notebook]"]
 

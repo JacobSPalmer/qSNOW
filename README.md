@@ -30,9 +30,14 @@ For Jupyter, install the `notebook` extra:
 pip install "qsnow[notebook]"
 ```
 
-Figures display in a notebook without it. The extra adds a Jupyter kernel, the
-`ipywidgets` explorers in `qsnow.visualize.widgets`, and `kaleido` for saving plotly
-figures as images. Kaleido needs Google Chrome; `plotly_get_chrome` installs one.
+Figures display in a notebook without it. The extra adds a Jupyter kernel and the
+`ipywidgets` explorers in `qsnow.visualize.widgets`.
+
+To save chip figures as images (`visualize(chip).write_image("chip.png")`, with
+`visualize` from `qsnow.visualize`), we recommend
+[Kaleido](https://pypi.org/project/kaleido/), plotly's image exporter:
+`pip install kaleido`. It needs Google Chrome; `plotly_get_chrome` installs one.
+Matplotlib figures, such as `ler_cdf`, save without it.
 
 To work on qSNOW itself, clone the repository and run `pip install -e ".[test]"`.
 
