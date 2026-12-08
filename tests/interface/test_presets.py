@@ -122,7 +122,7 @@ class TestSiteScaledRates:
         assert "X_ERROR(1)" in str(self._circuit_at(0.02))
 
     def test_a_site_rate_that_overflows_a_channel_names_the_rule(self):
-        with pytest.raises(ValueError, match="'Measure'.*not a probability"):
+        with pytest.raises(ValueError, match=r"'Measure'.*not a probability"):
             self._circuit_at(0.03)
 
 

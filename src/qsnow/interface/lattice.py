@@ -7,12 +7,12 @@ from typing import Dict, List, Tuple
 from .models import Coord
 
 __all__ = [
-    "Lattice",
     "CHECKERBOARD",
     "SQUARE",
-    "register_lattice",
-    "lattice_by_name",
+    "Lattice",
     "known_lattices",
+    "lattice_by_name",
+    "register_lattice",
 ]
 
 
@@ -183,7 +183,7 @@ class Lattice:
 CHECKERBOARD = Lattice(name="checkerboard", pitch=2)
 SQUARE = Lattice(name="square", pitch=1)
 
-_LATTICES: Dict[str, Lattice] = {l.name: l for l in (CHECKERBOARD, SQUARE)}
+_LATTICES: Dict[str, Lattice] = {lat.name: lat for lat in (CHECKERBOARD, SQUARE)}
 
 
 def register_lattice(lattice: Lattice) -> None:

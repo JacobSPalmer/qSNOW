@@ -467,7 +467,7 @@ class TestMainGuard:
         script = tmp_path / "sweep.py"
         script.write_text("exp.run()\n")
         self._main_module(monkeypatch, script)
-        with pytest.raises(RuntimeError, match="sweep.py has no"):
+        with pytest.raises(RuntimeError, match=r"sweep\.py has no"):
             _require_main_guard()
 
     def test_guarded_script_passes(self, monkeypatch, tmp_path):

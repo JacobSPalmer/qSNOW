@@ -67,7 +67,7 @@ class TestCrossLatticePlacement:
     def test_rejection_message_names_both_lattices(self, chip: Chip, dense_circuit):
         tile = LogicalTile(dense_circuit, lattice=SQUARE)
 
-        with pytest.raises(ValueError, match="'square'.*'checkerboard'"):
+        with pytest.raises(ValueError, match=r"'square'.*'checkerboard'"):
             chip.add_tile(tile, (0, 0))
 
 

@@ -418,10 +418,10 @@ class TestDeviceHeatmapStyle:
         finally:
             template.layout.font.size = before
 
-        plot_px = lambda fig: (
-            fig.layout.xaxis.domain[1]
-            * (fig.layout.width - fig.layout.margin.l - fig.layout.margin.r)
-        )
+        def plot_px(fig):
+            margin = fig.layout.margin
+            return fig.layout.xaxis.domain[1] * (fig.layout.width - margin.l - margin.r)
+
         assert large.layout.width > small.layout.width
         assert plot_px(large) == pytest.approx(plot_px(small))
 
@@ -443,7 +443,9 @@ class TestDeviceHeatmapStyle:
             c.noise.p = next(cs)
         style = device_heatmap_style(chip, log=True)
 
-        labels = lambda bar: {t.split("×")[0] for t in bar.ticktext if t and "×" in t}
+        def labels(bar):
+            return {t.split("×")[0] for t in bar.ticktext if t and "×" in t}
+
         assert labels(style.colorbar) == labels(style.coupler_colorbar) == {"2", "5"}
 
     def test_limits_set_the_ticks_not_just_the_bounds(self, chip):

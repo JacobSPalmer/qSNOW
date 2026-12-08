@@ -60,7 +60,11 @@ def _rate_stats(profiles: Iterable[NoiseProfile]) -> Dict[str, float]:
     p = np.array([n.p for n in profiles], dtype=float)
     if p.size == 0:
         return {"mean": float("nan"), "median": float("nan"), "std": float("nan")}
-    return {"mean": float(p.mean()), "median": float(np.median(p)), "std": float(p.std())}
+    return {
+        "mean": float(p.mean()),
+        "median": float(np.median(p)),
+        "std": float(p.std()),
+    }
 
 
 def _join_coords(coords: List[Coord]) -> str:
@@ -274,7 +278,9 @@ class Chip(Grid):
         """The rate `coupler` takes when it follows its two endpoints by `mode`."""
         return _COUPLER_DERIVATIONS[mode]([self.loc(e).noise.p for e in coupler.ends])
 
-    def generate_noise(self, dist: NoiseDistribution, seed: Optional[int] = None) -> None:
+    def generate_noise(
+        self, dist: NoiseDistribution, seed: Optional[int] = None
+    ) -> None:
         """
         Give every site the landscape `dist` produces, and record `dist` as the recipe.
 
@@ -293,8 +299,12 @@ class Chip(Grid):
         self.derive_coupler_noise(self.spec.coupler_mode)
 
     def generate_coupler_noise(
-        self, dist: NoiseDistribution, *, correlation: Optional[float] = None,
-        seed: Optional[int] = None) -> None:
+        self,
+        dist: NoiseDistribution,
+        *,
+        correlation: Optional[float] = None,
+        seed: Optional[int] = None,
+    ) -> None:
         """Give every coupler the landscape `dist` produces.
 
         The couplers take `dist`'s marginal; `correlation` decides how closely their
@@ -371,7 +381,7 @@ class Chip(Grid):
         center: LogCenter = "median",
         slope: int = 5,
     ) -> None:
-        """Convenience function for `generate_noise(LogSkewContour(location, deviation, skew, center, slope=slope, seed=seed))`. """
+        """Convenience function for `generate_noise(LogSkewContour(location, deviation, skew, center, slope=slope, seed=seed))`."""
         self.generate_noise(
             LogSkewContour(location, deviation, skew, center, slope=slope, seed=seed)
         )

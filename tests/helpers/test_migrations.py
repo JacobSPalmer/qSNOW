@@ -9,8 +9,8 @@ from qsnow.helpers.migrations import (
     _format_version,
     _migrate,
     _read_version,
-    _version_str,
     _version_dict,
+    _version_str,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"

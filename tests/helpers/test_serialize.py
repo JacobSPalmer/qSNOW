@@ -389,8 +389,8 @@ class TestResultsFlow:
         that produced it."""
         import json
 
-        from qsnow.experiments.sampling import ErrorFloorSampler
         from qsnow.experiments.profiling.experiment import ProfilingExp
+        from qsnow.experiments.sampling import ErrorFloorSampler
 
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         # sourced from the sampler itself, so this breaks if run_config drops a key
@@ -417,8 +417,8 @@ class TestResultsFlow:
             assert config["shots"] == 1_000
 
     def test_disabled_error_floor_persists_as_no_ceiling(self, data_dir, chip):
-        from qsnow.experiments.sampling import ErrorFloorSampler
         from qsnow.experiments.profiling.experiment import ProfilingExp
+        from qsnow.experiments.sampling import ErrorFloorSampler
 
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         exp.config.update(**ErrorFloorSampler(shots=1_000, min_errors=0).run_config())
@@ -533,7 +533,7 @@ class TestResultsLinkage:
         assert exp.results_refs == ["runs/r.flake"]
 
     def test_missing_results_flake_leaves_results_empty(self, data_dir, chip):
-        exp, setup_path, results_path = self._saved_pair(chip)
+        _exp, setup_path, results_path = self._saved_pair(chip)
         results_path.unlink()
 
         assert import_flake(setup_path).results == {}

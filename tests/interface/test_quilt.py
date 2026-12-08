@@ -11,7 +11,7 @@ from qsnow.interface.noise import (
     SkewContour,
     Uniform,
 )
-from qsnow.interface.quilt import QuiltedChip, rank_by_mean_rate, rank_at_random
+from qsnow.interface.quilt import QuiltedChip, rank_at_random, rank_by_mean_rate
 
 
 @pytest.fixture
@@ -225,7 +225,9 @@ def test_a_quilt_cannot_be_transposed(quilt):
         quilt.transposed()
 
 
-@pytest.mark.parametrize("cut", [lambda q: q.cut((6, 0), 4, 4), lambda q: q.divide(4, 4)])
+@pytest.mark.parametrize(
+    "cut", [lambda q: q.cut((6, 0), 4, 4), lambda q: q.divide(4, 4)]
+)
 def test_a_region_over_a_hole_cannot_be_cut(l_quilt, cut):
     with pytest.raises(ValueError, match="hold no holes"):
         cut(l_quilt)

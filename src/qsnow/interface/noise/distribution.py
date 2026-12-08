@@ -67,20 +67,20 @@ if TYPE_CHECKING:
     from ..chip import Chip
 
 __all__ = [
-    "NoiseDistribution",
-    "GaussianFieldDistribution",
     "ContourDistribution",
-    "Uniform",
     "Custom",
-    "RandomUniform",
-    "RandomGaussian",
-    "NormalContour",
-    "SkewContour",
+    "GaussianFieldDistribution",
     "LogSkewContour",
-    "register_distribution",
-    "distribution_from_dict",
+    "NoiseDistribution",
+    "NormalContour",
+    "RandomGaussian",
+    "RandomUniform",
+    "SkewContour",
+    "Uniform",
     "as_profile",
+    "distribution_from_dict",
     "profiles",
+    "register_distribution",
 ]
 
 _REGISTRY: Dict[str, Type[NoiseDistribution]] = {}

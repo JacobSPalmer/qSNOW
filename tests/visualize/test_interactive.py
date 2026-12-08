@@ -157,7 +157,7 @@ class TestCouplerView:
 
         styles = default_interactive_styles(chip)
 
-        assert list(styles) == DEFAULT_NAMES + ["Coupler Noise", "Qubit + Coupler"]
+        assert list(styles) == [*DEFAULT_NAMES, "Coupler Noise", "Qubit + Coupler"]
         assert all(styles[n].desc for n in ("Coupler Noise", "Qubit + Coupler"))
 
     def test_single_bar_views_still_map_one_to_one_onto_traces(self, chip):
@@ -197,7 +197,7 @@ class TestCombinedView:
     def test_combined_view_joins_the_bundle_when_couplers_are_independent(self, chip):
         names = list(default_interactive_styles(self.measured(chip)))
 
-        assert names == DEFAULT_NAMES + ["Coupler Noise", "Qubit + Coupler"]
+        assert names == [*DEFAULT_NAMES, "Coupler Noise", "Qubit + Coupler"]
 
     def test_a_dual_colorbar_view_contributes_two_traces(self, chip):
         fig = visualize_interactive(self.measured(chip))

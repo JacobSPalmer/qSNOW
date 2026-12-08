@@ -39,7 +39,7 @@ def _rates(profiles):
 
 
 class TestRecipe:
-    @pytest.mark.parametrize("dist", SAMPLED + [Uniform(0.01), Custom()])
+    @pytest.mark.parametrize("dist", [*SAMPLED, Uniform(0.01), Custom()])
     def test_round_trips_through_its_record(self, dist):
         assert NoiseDistribution.from_dict(dist.as_dict()) == dist
 
@@ -117,7 +117,7 @@ class TestRecipe:
 
 
 class TestProducers:
-    @pytest.mark.parametrize("dist", SAMPLED + [Uniform(0.01)])
+    @pytest.mark.parametrize("dist", [*SAMPLED, Uniform(0.01)])
     def test_sites_cover_every_site_with_fresh_profiles_in_range(self, chip, dist):
         out = dist.sites(chip)
         lo, hi = p_bounds()
@@ -127,7 +127,7 @@ class TestProducers:
         )
         assert len({id(n) for n in out.values()}) == len(out)
 
-    @pytest.mark.parametrize("dist", SAMPLED + [Uniform(0.01)])
+    @pytest.mark.parametrize("dist", [*SAMPLED, Uniform(0.01)])
     def test_couplers_cover_every_coupler(self, chip, dist):
         out = dist.couplers(chip)
         assert out.keys() == chip.coupler_map.keys()

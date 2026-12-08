@@ -70,7 +70,7 @@ class TestPanels:
         # regression: setting (None, None) limits froze the shared axis at the site
         # range, so couplers on a higher scale fell outside it and drew nothing
         chip.set_coupler_noise_map({c.ends: 0.2 for c in chip.couplers})
-        ax_sites, ax_couplers = _histo(chip).axes
+        _ax_sites, ax_couplers = _histo(chip).axes
         lo, hi = ax_couplers.get_xlim()
         assert lo < 0.01 and hi > 0.2
 

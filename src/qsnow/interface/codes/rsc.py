@@ -30,9 +30,12 @@ class SCTile(LogicalTile):
         # so `copy()` and the serialize importer hand them back in through here.
         if rounds is None:
             rounds = distance
-        generator = lambda t, d, r: Circuit.generated(
-            code_task=f"surface_code:rotated_{t}", distance=d, rounds=r
-        )
+
+        def generator(t, d, r):
+            return Circuit.generated(
+                code_task=f"surface_code:rotated_{t}", distance=d, rounds=r
+            )
+
         super().__init__(
             base_circuit=generator(task, distance, rounds),
             initial_shift=None,

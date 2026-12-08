@@ -593,15 +593,12 @@ class TestCouplerSourcedInjection:
         chip.loc((1, 1)).noise.p = 0.03
         chip.derive_coupler_noise()
 
-        rule = lambda source: Ruleset(
-            injection_rules=[
-                InjectionRule(
-                    "CX",
-                    "any",
-                    after=[ChannelRule("DEPOLARIZE2", "active", source=source)],
-                )
-            ]
-        )
+        def rule(source):
+            channel = ChannelRule("DEPOLARIZE2", "active", source=source)
+            return Ruleset(
+                injection_rules=[InjectionRule("CX", "any", after=[channel])]
+            )
+
         tile = placed(coupled_pair_circuit, chip, rule("coupler"))
         coupler_out = list(tile.circuit)[names(tile.circuit).index("CX") + 1]
         chip.pop_tile(0)

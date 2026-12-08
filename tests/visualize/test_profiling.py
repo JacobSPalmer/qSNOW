@@ -4,19 +4,19 @@ import pytest
 
 matplotlib.use("Agg")  # never open a window from the test suite
 
-import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.figure import Figure  # noqa: E402
-from matplotlib.legend import Legend  # noqa: E402
-from PIL import Image  # noqa: E402
+import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
+from matplotlib.legend import Legend
+from PIL import Image
 
-from qsnow.experiments.profiling.experiment import ProfilingExp  # noqa: E402
-from qsnow.experiments.profiling.runs import load_profile_runs  # noqa: E402
-from qsnow.helpers import serialize  # noqa: E402
-from qsnow.interface.chip import Chip  # noqa: E402
-from qsnow.interface.codes.rsc import SCTile  # noqa: E402
+from qsnow.experiments.profiling.experiment import ProfilingExp
+from qsnow.experiments.profiling.runs import load_profile_runs
+from qsnow.helpers import serialize
+from qsnow.interface.chip import Chip
+from qsnow.interface.codes.rsc import SCTile
 from qsnow.interface.noise import NormalContour, Uniform
-from qsnow.visualize import profiling  # noqa: E402
-from qsnow.visualize.profiling import (  # noqa: E402
+from qsnow.visualize import profiling
+from qsnow.visualize.profiling import (
     _ecdf,
     ler_cdf,
     ler_histogram,
@@ -748,7 +748,9 @@ class TestInMemoryRuns:
 
     def test_table_compares_two_run_sets(self, runs, data_root):
         from_set = ler_table(result_set=runs, baseline_set=runs, verbose=False)
-        from_dir = ler_table(DISTANCES, data_root, baseline_dir=data_root, verbose=False)
+        from_dir = ler_table(
+            DISTANCES, data_root, baseline_dir=data_root, verbose=False
+        )
 
         assert from_set == from_dir
 

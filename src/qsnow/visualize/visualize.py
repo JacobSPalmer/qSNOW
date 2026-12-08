@@ -115,8 +115,7 @@ class ColorbarSpec:
 
 @dataclass(frozen=True)
 class CouplerCasingStyle:
-    """An outline drawn beneath a coupler line, extending `margin` px past each side.
-    """
+    """An outline drawn beneath a coupler line, extending `margin` px past each side."""
 
     color: str = "black"
     margin: float = 2.5
@@ -787,7 +786,9 @@ def module_style(quilt: QuiltedChip, desc: Optional[str] = None) -> Visualizatio
 
     palette = qualitative.Pastel
     offset_of = {id(m): offset for offset, m in quilt.module_map.items()}
-    fill = {offset: palette[i % len(palette)] for i, offset in enumerate(quilt.module_map)}
+    fill = {
+        offset: palette[i % len(palette)] for i, offset in enumerate(quilt.module_map)
+    }
     seams = _seam_keys(quilt)
 
     def style_fn(qubit: Qubit) -> QubitStyle:

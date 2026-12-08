@@ -68,7 +68,8 @@ def _version_str(v: Version) -> str:
 def _version_dict(v: Version) -> Dict[str, int]:
     return dict(zip(_VERSION_KEYS, v))
 
-#TODO (clean - medium) - remove this written_by and replace with just a "qsnow_version". also decide either a dict or char str format for versioning
+
+# TODO (clean - medium) - remove this written_by and replace with just a "qsnow_version". also decide either a dict or char str format for versioning
 # and change both the qsnow vers and format versioning
 def _export_stamp() -> Dict[str, Any]:
     """The version fields every export dict carries."""
@@ -278,6 +279,7 @@ def _v0_6_to_v0_7(data: Dict) -> Dict:
             if record and record.get("name") == "derived contour":
                 record["name"] = "normal contour"
     return data
+
 
 @_migration((0, 8, 0))
 def _v0_7_to_v0_8(data: Dict) -> Dict:

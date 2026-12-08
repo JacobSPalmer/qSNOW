@@ -137,7 +137,9 @@ class QuiltedChip(Chip):
                 differ.
         """
         if columns < 1 or rows < 1:
-            raise ValueError(f"A grid needs at least one column and row; given {columns}x{rows}.")
+            raise ValueError(
+                f"A grid needs at least one column and row; given {columns}x{rows}."
+            )
         if len(modules) != columns * rows:
             raise ValueError(
                 f"A {columns}x{rows} grid holds {columns * rows} modules; "
@@ -149,7 +151,9 @@ class QuiltedChip(Chip):
                 f"{sorted({c.unit_dims for c in modules})}."
             )
         step_x, step_y = modules[0].length, modules[0].height
-        offsets = [(x * step_x, y * step_y) for x in range(columns) for y in range(rows)]
+        offsets = [
+            (x * step_x, y * step_y) for x in range(columns) for y in range(rows)
+        ]
         quilt = cls(dict(zip(offsets, (c.copy() for c in modules))), tag=tag)
         if seam_distribution is not None:
             quilt.generate_seam_noise(seam_distribution, correlation=seam_correlation)
@@ -259,7 +263,9 @@ class QuiltedChip(Chip):
     # Recipes run on the quilt supersede the modules' own
     # ------------------------------------------------------------------
 
-    def generate_noise(self, dist: NoiseDistribution, seed: Optional[int] = None) -> None:
+    def generate_noise(
+        self, dist: NoiseDistribution, seed: Optional[int] = None
+    ) -> None:
         super().generate_noise(dist, seed)
         for module in self._modules.values():
             module.spec.noise_model = None
