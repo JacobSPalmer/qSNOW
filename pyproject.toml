@@ -41,6 +41,7 @@ dependencies = [
 Homepage = "https://github.com/JacobSPalmer/qSNOW"
 Repository = "https://github.com/JacobSPalmer/qSNOW"
 Issues = "https://github.com/JacobSPalmer/qSNOW/issues"
+Changelog = "https://github.com/JacobSPalmer/qSNOW/blob/main/CHANGELOG.md"
 
 [project.scripts]
 qsnow = "qsnow.cli:main"
