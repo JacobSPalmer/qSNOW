@@ -19,6 +19,7 @@ def _flat(ruleset):
 # SI1000 (Gidney, Newman, Fowler & Broughton 2021) in units of the two-qubit rate p.
 SI1000 = [
     ("R", "all_qubits", "after", "X_ERROR", "all_qubits", 2.0, "Init", "qubit_mean"),
+    ("RX", "data", "after", "Z_ERROR", "active", 2.0, "Init", "qubit_mean"),
     (
         "H",
         "x_measures",
@@ -76,6 +77,8 @@ SI1000 = [
     ("MR", "all_measures", "after", "DEPOLARIZE1", "idle", 0.1, "Idle", "qubit_mean"),
     ("M", "data", "before", "X_ERROR", "all_qubits", 5.0, None, "qubit_mean"),
     ("M", "data", "before", "DEPOLARIZE1", "idle", 2.0, None, "qubit_mean"),
+    ("MX", "data", "before", "Z_ERROR", "active", 5.0, "Measure", "qubit_mean"),
+    ("MX", "data", "before", "DEPOLARIZE1", "idle", 2.0, "ResonatorIdle", "qubit_mean"),
 ]
 
 
@@ -103,7 +106,7 @@ def test_each_call_builds_a_ruleset_of_its_own():
     assert len(second.rules) == len(SI1000_OPERATIONS)
 
 
-SI1000_OPERATIONS = ["R", "H", "CX", "MR", "M"]
+SI1000_OPERATIONS = ["R", "RX", "H", "CX", "MR", "M", "MX"]
 
 
 class TestSiteScaledRates:
@@ -121,3 +124,32 @@ class TestSiteScaledRates:
     def test_a_site_rate_that_overflows_a_channel_names_the_rule(self):
         with pytest.raises(ValueError, match="'Measure'.*not a probability"):
             self._circuit_at(0.03)
+
+
+class TestBothBases:
+    """Preparation and readout are noisy in the basis the tile uses, X or Z."""
+
+    P = 0.001
+
+    def _ops(self, task):
+        chip = Chip(5, 5)
+        chip.generate_uniform_noise(self.P)
+        tile = SCTile(3, task=task)
+        chip.add_tile(tile, (0, 0))
+        return [str(op) for op in tile.circuit.flattened()]
+
+    def test_x_basis_data_preparation_gets_a_z_flip(self):
+        ops = self._ops("memory_x")
+        at = next(i for i, op in enumerate(ops) if op.startswith("RX "))
+
+        assert ops[at + 1] == f"Z_ERROR({2 * self.P:g}) {ops[at][3:]}"
+
+    def test_x_basis_readout_gets_a_z_flip_and_resonator_idle(self):
+        ops = self._ops("memory_x")
+        at = max(i for i, op in enumerate(ops) if op.startswith("MX "))
+
+        assert ops[at - 2] == f"Z_ERROR({5 * self.P:g}) {ops[at][3:]}"
+        assert ops[at - 1].startswith(f"DEPOLARIZE1({2 * self.P:g}) ")
+
+    def test_z_basis_tiles_get_no_z_flips(self):
+        assert not any(op.startswith("Z_ERROR") for op in self._ops("memory_z"))

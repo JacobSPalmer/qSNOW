@@ -11,13 +11,17 @@ __all__ = ["si1000", "si1000_site_scaled"]
 
 
 def _si1000(single_qubit: float) -> Ruleset:
-    """
-    The SI1000 ruleset with every single-qubit channel scaled by `single_qubit`.
+    """Return the SI1000 ruleset with every single-qubit channel scaled by `single_qubit`.
 
     SI1000 prices a circuit in units of one rate p: two-qubit gates at p, single-qubit
     Cliffords and idling at p/10, initialisation and resonator idling at 2p, and
     measurement at 5p. Here p is read per operation: the coupler for a two-qubit gate,
-    the qubits it acts on otherwise.
+    the qubits it acts on otherwise. Preparation and readout are covered in both bases:
+    `R`/`M` get X flips and `RX`/`MX` get Z flips, so `memory_x` and `memory_z` tiles
+    carry the same noise.
+
+    Args:
+        single_qubit: The multiplier on every single-qubit channel; 1 is SI1000 itself.
     """
 
     def rate(scalar: float) -> float:
@@ -30,6 +34,12 @@ def _si1000(single_qubit: float) -> Ruleset:
                 "all_qubits",
                 before=[],
                 after=[ChannelRule("X_ERROR", "all_qubits", rate(2.0), name="Init")],
+            ),
+            InjectionRule(
+                "RX",
+                "data",
+                before=[],
+                after=[ChannelRule("Z_ERROR", "active", rate(2.0), name="Init")],
             ),
             InjectionRule(
                 "H",
@@ -71,6 +81,15 @@ def _si1000(single_qubit: float) -> Ruleset:
                 before=[
                     ChannelRule("X_ERROR", "all_qubits", rate(5.0)),
                     ChannelRule("DEPOLARIZE1", "idle", rate(2.0)),
+                ],
+                after=[],
+            ),
+            InjectionRule(
+                "MX",
+                "data",
+                before=[
+                    ChannelRule("Z_ERROR", "active", rate(5.0), name="Measure"),
+                    ChannelRule("DEPOLARIZE1", "idle", rate(2.0), name="ResonatorIdle"),
                 ],
                 after=[],
             ),
