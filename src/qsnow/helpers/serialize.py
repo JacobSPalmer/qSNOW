@@ -49,7 +49,7 @@ from warnings import warn
 from stim import Circuit
 
 from qsnow.experiments.experiment import Experiment, ExperimentResults
-from qsnow.experiments.profiling.game import ProfilingExp
+from qsnow.experiments.profiling.experiment import ProfilingExp
 from qsnow.helpers.migrations import _export_stamp, _is_tile_record, _migrate
 from qsnow.helpers.paths import (
     claim_stamped_path,

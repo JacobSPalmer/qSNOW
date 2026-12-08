@@ -3,7 +3,7 @@ from contextlib import contextmanager
 import numpy as np
 import pytest
 
-from qsnow.experiments.profiling.game import ProfilingExp
+from qsnow.experiments.profiling.experiment import ProfilingExp
 from qsnow.experiments.profiling.runs import (
     RUNTIME_PHASES,
     ProfileRun,

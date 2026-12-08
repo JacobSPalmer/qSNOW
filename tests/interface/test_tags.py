@@ -12,7 +12,7 @@ import pytest
 import stim
 
 from qsnow.experiments.experiment import Experiment
-from qsnow.experiments.profiling.game import ProfilingExp
+from qsnow.experiments.profiling.experiment import ProfilingExp
 from qsnow.helpers.serialize import export_flake, import_flake, set_data_dir
 from qsnow.interface.chip import Chip, LogicalTile
 from qsnow.interface.codes.rsc import SCTile

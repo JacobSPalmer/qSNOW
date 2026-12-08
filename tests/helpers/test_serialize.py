@@ -235,7 +235,7 @@ class TestQuiltRoundTrip:
         assert isinstance(import_flake(path), QuiltedChip)
 
     def test_profiling_exp_on_a_quilt_keeps_the_quilt(self, quilt):
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = ProfilingExp(chip=quilt, tile=SCTile(distance=3))
 
@@ -248,7 +248,7 @@ class TestQuiltRoundTrip:
 
 class TestExperimentRoundTrip:
     def test_profiling_exp_round_trips(self, chip):
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         chip.generate_random_noise()
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
@@ -268,7 +268,7 @@ class TestExperimentRoundTrip:
         # round-trip (as in export_flake/import_flake) degrades Coords to lists
         import json
 
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
 
@@ -279,7 +279,7 @@ class TestExperimentRoundTrip:
 
     def test_profiling_payload_nests_under_experiment_headings(self, chip):
         from qsnow.experiments.experiment import Experiment
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         assert isinstance(exp, Experiment)
@@ -337,7 +337,7 @@ class TestTagAnnotations:
         assert restored.tag.desc == "written at export time"
 
     def test_experiment_desc_lives_on_tag(self, chip):
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         exp.desc = "via the property"
@@ -360,7 +360,7 @@ class TestTagAnnotations:
 class TestResultsFlow:
     def test_save_run_save_results_round_trip(self, data_dir, chip):
         from qsnow.experiments.experiment import ExperimentResults
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         setup_path = exp.save()
@@ -390,7 +390,7 @@ class TestResultsFlow:
         import json
 
         from qsnow.experiments.sampling import ErrorFloorSampler
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         # sourced from the sampler itself, so this breaks if run_config drops a key
@@ -418,7 +418,7 @@ class TestResultsFlow:
 
     def test_disabled_error_floor_persists_as_no_ceiling(self, data_dir, chip):
         from qsnow.experiments.sampling import ErrorFloorSampler
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         exp.config.update(**ErrorFloorSampler(shots=1_000, min_errors=0).run_config())
@@ -431,7 +431,7 @@ class TestResultsFlow:
         assert record.run_config["max_topup_shots"] is None
 
     def test_save_with_desc_updates_description(self, data_dir, chip):
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         path = exp.save(desc="testing desc at save time")
@@ -440,7 +440,7 @@ class TestResultsFlow:
         assert import_flake(path).desc == "testing desc at save time"
 
     def test_save_results_backlinks_saved_setup(self, data_dir, chip):
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         setup_path = exp.save()
@@ -452,7 +452,7 @@ class TestResultsFlow:
         assert import_flake(setup_path).results_refs == [results_path.name]
 
     def test_save_results_without_saved_setup_warns(self, data_dir, chip):
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         exp.results = {(0.0, 0.0): {"ler": 0.001}}
@@ -469,7 +469,7 @@ class TestResultsLinkage:
 
     @staticmethod
     def _saved_pair(chip):
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         exp.results = {(0, 0): {"ler": 0.001, "shots": 1000, "errors": 1}}
@@ -518,7 +518,7 @@ class TestResultsLinkage:
         assert import_flake(setup_path).results == exp.results
 
     def test_results_flake_names_its_setup_relative_to_itself(self, data_dir, chip):
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         exp.results = {(0, 0): {"ler": 0.001}}
@@ -613,7 +613,7 @@ class TestAutoOrganization:
         assert len(list_exports("chip*")) == 1
 
     def test_label_only_pattern_falls_back_to_substring_match(self, data_dir, chip):
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         exp.save(label="d3-20x20chip")
@@ -657,7 +657,7 @@ class TestFormatVersioning:
     def test_nested_chip_and_tile_migrate_independently(self, chip):
         """Nested objects stamp and migrate their own format_version, so a v1
         experiment's chip/tile upgrade without the experiment migration touching them."""
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         data = to_dict(exp)
@@ -698,7 +698,7 @@ class TestFormatVersioning:
     def test_v7_square_packing_experiment_imports_as_profiling_exp(self):
         """v0.8.0 renamed `SquarePackingExp` to `ProfilingExp`; setups saved under the
         old name must still load."""
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = import_flake(self.FIXTURES / "experiment_v7.flake")
 
@@ -730,7 +730,7 @@ class TestFormatVersioning:
         assert tile.tag.desc == "golden fixture for format v0.10.0"
 
     def test_v0_10_0_profiling_experiment_golden_file_imports(self):
-        from qsnow.experiments.profiling.game import ProfilingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
         exp = import_flake(self.FIXTURES / "experiment_v0.10.0.flake")
 

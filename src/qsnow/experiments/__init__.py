@@ -7,7 +7,7 @@ from .profiling.analysis import (
     scaling_summary,
     step_suppression,
 )
-from .profiling.game import ProfilingExp
+from .profiling.experiment import ProfilingExp
 from .profiling.runs import (
     ProfileRun,
     ProfileRunSet,

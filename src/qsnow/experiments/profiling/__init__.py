@@ -1,3 +1,3 @@
 from .analysis import *
-from .game import *
+from .experiment import *
 from .runs import *

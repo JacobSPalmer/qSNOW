@@ -1,7 +1,7 @@
 import pytest
 
 from qsnow.experiments.experiment import ExperimentResults
-from qsnow.experiments.profiling.game import ProfilingExp
+from qsnow.experiments.profiling.experiment import ProfilingExp
 from qsnow.helpers.serialize import set_data_dir
 from qsnow.interface.chip import Chip
 from qsnow.interface.quilt import QuiltedChip

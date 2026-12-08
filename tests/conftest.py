@@ -61,7 +61,7 @@ def logical_tile(surface_code_circuit) -> LogicalTile:
 
 def _save_sweep(distance: int, lers, *, shots: int = 1_000, ler_key: bool = True):
     """Persist a synthetic profiling sweep as a real experiment/results flake pair."""
-    from qsnow.experiments.profiling.game import ProfilingExp
+    from qsnow.experiments.profiling.experiment import ProfilingExp
 
     exp = ProfilingExp(chip=Chip(10, 10), tile=SCTile(distance))
     exp.config["shots"] = shots

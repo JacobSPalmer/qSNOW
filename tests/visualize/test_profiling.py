@@ -9,7 +9,7 @@ from matplotlib.figure import Figure  # noqa: E402
 from matplotlib.legend import Legend  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from qsnow.experiments.profiling.game import ProfilingExp  # noqa: E402
+from qsnow.experiments.profiling.experiment import ProfilingExp  # noqa: E402
 from qsnow.experiments.profiling.runs import load_profile_runs  # noqa: E402
 from qsnow.helpers import serialize  # noqa: E402
 from qsnow.interface.chip import Chip  # noqa: E402
