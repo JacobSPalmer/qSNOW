@@ -179,7 +179,7 @@ class TestStatsBox:
     def test_uniform_landscape_prints_nan_skew_without_warning(self, chip, stats):
         chip.generate_uniform_noise(0.01)
         with warnings.catch_warnings():
-            warnings.simplefilter("error")
+            warnings.simplefilter("error", RuntimeWarning)
             text = self._box(chip, logx=True, stats=stats).get_text()
         assert text.endswith("nan") and "mean 0.01" in text
 

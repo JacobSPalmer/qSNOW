@@ -1,32 +1,54 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "qsnow"
 version = "0.1.1"
 description = "qSNOW (Simulated Noise Orchestration Workflow) - orchestrate multiple logicals with complex rule-based noise models across a grid/chip of qubits."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Jacob Palmer" }]
 requires-python = ">=3.11"
-dependencies = [
-    "numpy",
-    "stim",
-    "sinter",
-    "plotly",
-    "matplotlib>=3.8",  # Legend.set_loc, used to pin the stacked CDF legends
-    "pandas",
-    "shapely",
-    "scipy",
-    "pymatching",
-    "tqdm",
+keywords = ["quantum error correction", "qec", "stim", "noise model", "surface code", "quantum computing"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Physics",
 ]
+dependencies = [
+    "numpy>=1.26",
+    "stim>=1.14",
+    "sinter>=1.14",
+    "plotly>=6.1",
+    "nbformat>=5.9",  # plotly needs it to draw any figure in a notebook
+    "matplotlib>=3.10",  # Axes.boxplot(orientation=)
+    "pandas>=2.1",
+    "shapely>=2.0",
+    "scipy>=1.11",
+    "pymatching>=2.1",
+    "tqdm>=4.66",
+]
+
+[project.urls]
+Homepage = "https://github.com/JacobSPalmer/qSNOW"
+Repository = "https://github.com/JacobSPalmer/qSNOW"
+Issues = "https://github.com/JacobSPalmer/qSNOW/issues"
 
 [project.scripts]
 qsnow = "qsnow.cli:main"
 
 [project.optional-dependencies]
-notebook = ["ipywidgets", "ipykernel", "nbformat", "kaleido"]
+notebook = ["ipywidgets>=8.0", "ipykernel>=6.25", "kaleido>=1.0"]
 dev = ["qsnow[notebook]", "ruff"]
-test = ["pytest", "pytest-cov", "qsnow[notebook]"]
+test = ["pytest>=8.0", "pytest-cov>=5.0", "qsnow[notebook]"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}

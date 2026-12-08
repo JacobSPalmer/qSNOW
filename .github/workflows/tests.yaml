@@ -42,6 +42,24 @@ jobs:
           pytest-xml-coverage-path: ./coverage.xml
           junitxml-path: ./pytest.xml
 
+  lowest-deps:
+    # Installs every direct dependency at the floor pyproject.toml declares.
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install UV
+        uses: astral-sh/setup-uv@v7
+
+      - name: Install at the lowest declared versions
+        run: |
+          uv venv -p 3.11
+          uv pip install --resolution lowest-direct -e ".[test]"
+
+      - name: Run Pytest Suite
+        run: .venv/bin/python -m pytest -q
+
   tox:
     runs-on: ubuntu-latest
 
