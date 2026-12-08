@@ -1,25 +1,13 @@
-import importlib.util
-import sys
-from pathlib import Path
-
 import pytest
 
-# `src/cli` is a script directory, not part of the installed package, so load the
-# runner from its path rather than relying on `src` being importable.
-_RUNNER = Path(__file__).resolve().parents[2] / "src" / "cli" / "run_experiment.py"
-_spec = importlib.util.spec_from_file_location("run_experiment", _RUNNER)
-run_experiment = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(run_experiment)
-
-DERIVED = run_experiment.DERIVED
-distribution_from_flags = run_experiment.distribution_from_flags
-resolve_model = run_experiment.resolve_model
-MODEL_CHOICES = run_experiment.MODEL_CHOICES
-main = run_experiment.main
-run_and_serialize_profiling_experiment = (
-    run_experiment.run_and_serialize_profiling_experiment
+from qsnow.cli import (
+    MODEL_CHOICES,
+    distribution_from_flags,
+    main,
+    resolve_model,
+    run_and_serialize_profiling_experiment,
+    save_configuration,
 )
-save_configuration = run_experiment.save_configuration
 from qsnow.helpers import serialize
 from qsnow.interface.chip import Chip
 from qsnow.interface.noise import (
@@ -211,15 +199,13 @@ class TestSaveConfiguration:
 
 
 class TestMainValidation:
-    def _main(self, monkeypatch, argv):
-        monkeypatch.setattr(sys, "argv", ["run_experiment.py", *argv])
+    def _main(self, argv):
         with pytest.raises(SystemExit) as info:
-            main()
+            main(["profile", *argv])
         return info.value.code
 
-    def test_coupler_model_without_location_is_a_parser_error(self, monkeypatch):
+    def test_coupler_model_without_location_is_a_parser_error(self):
         code = self._main(
-            monkeypatch,
             ["--location", "0.01", "--distances", "3", "--coupler_model", "gaussian"],
         )
         assert code == 2
@@ -227,6 +213,6 @@ class TestMainValidation:
     def test_correlation_outside_unit_interval_is_a_parser_error(self, monkeypatch):
         # `--mean` on purpose: the alias saved configs still use must keep parsing
         code = self._main(
-            monkeypatch, ["--mean", "0.01", "--distances", "3", "--correlation", "1.5"]
+            ["--mean", "0.01", "--distances", "3", "--correlation", "1.5"]
         )
         assert code == 2

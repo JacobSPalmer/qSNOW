@@ -20,6 +20,9 @@ dependencies = [
     "tqdm",
 ]
 
+[project.scripts]
+qsnow = "qsnow.cli:main"
+
 [project.optional-dependencies]
 notebook = ["ipywidgets", "ipykernel", "nbformat", "kaleido"]
 dev = ["qsnow[notebook]", "ruff"]
@@ -30,6 +33,7 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["qsnow*"]
 
 [tool.setuptools.package-data]
 "qsnow.visualize" = ["styles/*.mplstyle"]

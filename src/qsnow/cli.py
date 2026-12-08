@@ -1,6 +1,11 @@
+"""The `qsnow` command: `qsnow profile ...` runs a profiling sweep from flags or an
+`@config.txt` file."""
+
 import argparse
 import logging
+from collections.abc import Sequence
 from time import perf_counter
+from typing import Optional
 
 from qsnow.experiments import ProfilingExp
 from qsnow.helpers import serialize
@@ -168,7 +173,7 @@ def save_configuration(args: dict, chip: Chip, name: str):
     logger.info(f"Run configuration saved to {filepath}")
 
 
-def main():
+def main(argv: Optional[Sequence[str]] = None) -> None:
     def int_or_none(value):
         if value == "None":
             return None
@@ -188,19 +193,22 @@ def main():
             )
         return rho
 
-    parser = argparse.ArgumentParser(
-        description="A script that runs profiling experiments conveniently.\n The arguments can either be specified individually or passed from a text file using `@<path/to/text_file>.",
-        fromfile_prefix_chars="@",
+    parser = argparse.ArgumentParser(prog="qsnow", fromfile_prefix_chars="@")
+    commands = parser.add_subparsers(dest="command", required=True)
+    profile = commands.add_parser(
+        "profile",
+        help="run a profiling sweep",
+        description="Run a profiling sweep. The arguments can either be specified individually or passed from a text file using `@<path/to/text_file>`.",
     )
 
-    parser.add_argument(
+    profile.add_argument(
         "--name",
         type=str,
         required=False,
         default=None,
         help="Name of the experiment. This is appended to the beginning of the saved flake filenames.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--dimensions",
         nargs=2,
         type=int,
@@ -208,14 +216,14 @@ def main():
         default=(10, 10),
         help="(Length x Height) of the chip in unit cells.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--model",
         choices=[*MODEL_CHOICES, *MODEL_ALIASES],
         default="gaussian",
         metavar=f"{{{','.join(MODEL_CHOICES)}}}",
         help="The noise distribution of the chip's qubits.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--location",
         "--mean",
         dest="location",
@@ -223,56 +231,56 @@ def main():
         required=True,
         help="Location of the PER distribution: the mean (or median, see --center) for gaussian/contour models; for log-skewed-contour the median rate; for uniform the single PER value. --mean is accepted as an alias for saved configs.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--deviation",
         type=float,
         required=False,
         default=0.0,
         help="Spread of the PER distribution: a standard deviation in rate units, or for log-skewed-contour the standard deviation of log10(rate) in decades.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--skew",
         type=float,
         required=False,
         default=0.0,
         help="Skewness of the PER distribution (skewed-contour), or of log10(rate) (log-skewed-contour). Positive is right-skewed; 0 is normal / log-normal.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--center",
         choices=["mean", "median", "geometric"],
         required=False,
         default=None,
         help="Which statistic --location pins: mean (default) or median for skewed-contour; median (default) or geometric for log-skewed-contour.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--distances",
         nargs="+",
         type=int,
         required=True,
         help="Distance of tiles to sample for.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--directory",
         type=str,
         required=False,
         default=None,
         help="Directory to use for saving the experiments and result.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--seed",
         type=int_or_none,
         required=False,
         default=None,
         help="Seed for the qubit noise model. The same seed with identical model parameters reproduces the identical chip; None draws a fresh seed, which --save_config records.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--coupler_model",
         choices=[DERIVED, *MODEL_CHOICES, *MODEL_ALIASES],
         default=DERIVED,
         metavar=f"{{{','.join((DERIVED, *MODEL_CHOICES))}}}",
         help="The noise distribution of the chip's couplers. 'derived' (default) keeps each coupler at a function of its two qubits; any other choice gives the couplers a landscape of their own.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--coupler_location",
         "--coupler_mean",
         dest="coupler_location",
@@ -281,84 +289,84 @@ def main():
         default=None,
         help="Location of the coupler PER distribution, as --location is for the qubits. Required unless --coupler_model is derived.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--coupler_deviation",
         type=float,
         required=False,
         default=0.0,
         help="Spread of the coupler PER distribution, as --deviation is for the qubits.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--coupler_skew",
         type=float,
         required=False,
         default=0.0,
         help="Skewness of the coupler PER distribution, as --skew is for the qubits.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--coupler_center",
         choices=["mean", "median", "geometric"],
         required=False,
         default=None,
         help="Which statistic --coupler_location pins, as --center is for the qubits.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--coupler_seed",
         type=int_or_none,
         required=False,
         default=None,
         help="Seed for the coupler noise model; None draws a fresh one, which --save_config records.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--correlation",
         type=unit_float_or_none,
         required=False,
         default=None,
         help="Correlation in [0, 1] between a coupler and the mean of its two qubits, in latent terms: 1 reproduces the endpoint-mean ordering, 0 is independent of the qubits, None applies the coupler model uncorrelated.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--shots",
         type=int,
         required=False,
         default=50_000,
         help="Number of shots to sample for each candidate position on a chip.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--max_errors",
         type=int_or_none,
         required=False,
         default=None,
         help="Maximum number of errors encountered before exiting sampling. If the number of errors sampled surpasses this value then the sampling will stop regardless of maximum shot count.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--min_errors",
         type=int,
         required=False,
         default=30,
         help="Minimum number of errors that should be encountered at each location. If a sample reaches the provided shot count without sampling at least this many errors, it will continue until a maximum shot ceiling. Default value is 30.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--shot_ceiling",
         type=int_or_none,
         required=False,
         default=None,
         help="If minimum errors is not None, then providing shot ceiling here determines the upper bounds of shots in order to sample the minimum errors. This defaults to 20x the provided ideal shot count.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--logger",
         type=bool,
         required=False,
         default=True,
         help="Show additional logging information along progress info.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--save_config",
         type=bool,
         required=False,
         default=False,
         help="Exports the command arguements to a reusable <name>_config.txt file that can be used to identically run the experiment.",
     )
-    parser.add_argument(
+    profile.add_argument(
         "--chip",
         type=str_or_none,
         required=False,
@@ -366,12 +374,12 @@ def main():
         help="Path to a flake file containing a chip. If specified, the provided dimensions and noise parameters will be ignored",
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.save_config and args.name is None:
-        parser.error("--name is required when --save_config is set.")
+        profile.error("--name is required when --save_config is set.")
     if args.coupler_model != DERIVED and args.coupler_location is None:
-        parser.error(
+        profile.error(
             "--coupler_location is required when --coupler_model is not derived."
         )
 
@@ -381,7 +389,7 @@ def main():
     if args.chip:
         chip = serialize.import_flake(args.chip)
         if not chip:
-            parser.error(
+            profile.error(
                 f"path at {args.chip} provided for --chip yielded no valid chip flake file."
             )
     else:
