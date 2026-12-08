@@ -4,11 +4,12 @@
 import argparse
 import logging
 from collections.abc import Sequence
-from time import perf_counter
+from pathlib import Path
 from typing import Optional
 
 from qsnow.experiments import ProfilingExp
 from qsnow.helpers import serialize
+from qsnow.helpers.paths import PathLike
 from qsnow.interface import Chip, SCTile
 from qsnow.interface.noise import (
     LogSkewContour,
@@ -90,8 +91,6 @@ def run_and_serialize_profiling_experiment(
     coupler_seed=None,
     correlation=None,
 ):
-    if data_directory:
-        serialize.set_data_dir(data_directory)
     logger.info(f"Creating chip with {noise_model} noise model using {seed}")
     if chip.spec.noise_model is None:
         chip.generate_noise(
@@ -120,35 +119,37 @@ def run_and_serialize_profiling_experiment(
             ),
             correlation=correlation,
         )
-    start = perf_counter()
-    for d in distances:
-        logger.info(f"Beginning profiling for distance {d}....")
-        new_chip = chip.copy()
-        label = (
-            (f"{additional_label}_" if additional_label else "")
-            + f"d{d}_{new_chip.unit_dims[0]}x{new_chip.unit_dims[1]}_loc_{str(location).replace('.', '_')}"
-        )
-
-        exp = ProfilingExp(new_chip, SCTile(d))
-        exp.tag.name = additional_label + f"_d{d}"
-        exp.run(
-            shots=shots,
-            max_errors=max_errors,
-            min_errors=min_errors,
-            max_topup_shots=shot_ceiling,
-        )
-        exp_path = exp.save(label=label)
-        res_path = exp.save_results(label=label)
-
-        logger.info(f"Experiment saved to {exp_path}")
-        logger.info(f"Results saved to {res_path}")
-    m, s = divmod(perf_counter() - start, 60)
-    time_str = f"{int(m)} mins, {s:.2g} secs" if m else f"{s:.2g} secs"
-    logger.info(f"Completed profiling for {len(distances)} distance(s) in {time_str}")
+    ProfilingExp.sweep(
+        chip,
+        [SCTile(d) for d in distances],
+        label=additional_label or "",
+        directory=data_directory,
+        shots=shots,
+        max_errors=max_errors,
+        min_errors=min_errors,
+        max_topup_shots=shot_ceiling,
+    )
     return chip
 
 
-def save_configuration(args: dict, chip: Chip, name: str):
+def save_configuration(
+    args: dict, chip: Chip, name: str, directory: Optional[PathLike] = None
+) -> Path:
+    """Write `args` as an `@<name>.txt` file that reruns the sweep exactly.
+
+    A seed or `center` left unset on the command line is written as the value the
+    chip's distribution resolved, so the rerun draws the same chip.
+
+    Args:
+        args: The parsed command-line arguments, by flag name.
+        chip: The chip the sweep ran on.
+        name: The file's stem.
+        directory: Where to write the file; defaults to the data root.
+
+    Returns:
+        The written path.
+    """
+
     def format_str(name, values):
         if isinstance(values, list):
             joined = "\n".join([str(v) for v in values])
@@ -170,11 +171,14 @@ def save_configuration(args: dict, chip: Chip, name: str):
         if v is not None:
             config_arr.append(format_str(k, v))
 
-    filepath = serialize.get_data_dir().joinpath(f"{filename}.txt")
+    folder = Path(directory) if directory else serialize.get_data_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    filepath = folder / f"{filename}.txt"
     with open(filepath, "w") as file:
         file.writelines(config_arr)
 
     logger.info(f"Run configuration saved to {filepath}")
+    return filepath
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
@@ -423,7 +427,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         shot_ceiling=args.shot_ceiling,
     )
     if args.save_config:
-        save_configuration(vars(args), chip, args.name)
+        save_configuration(vars(args), chip, args.name, args.directory)
 
 
 if __name__ == "__main__":

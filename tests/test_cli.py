@@ -8,6 +8,7 @@ from qsnow.cli import (
     run_and_serialize_profiling_experiment,
     save_configuration,
 )
+from qsnow.experiments import load_profile_runs
 from qsnow.helpers import serialize
 from qsnow.interface.chip import Chip
 from qsnow.interface.noise import (
@@ -82,6 +83,30 @@ class TestDistributionFromFlags:
             distribution_from_flags("lognormal", 0.01)
 
 
+class TestSweep:
+    def test_leaves_the_data_root_unchanged(self, tmp_path):
+        before = serialize.get_data_dir()
+        _run(Chip(5, 5), tmp_path)
+        assert serialize.get_data_dir() == before
+
+    def test_flakes_load_back_by_label(self, tmp_path):
+        _run(Chip(5, 5), tmp_path)
+        runs = load_profile_runs([3], tmp_path / "data", label="t")
+        assert list(runs) == [3]
+
+    def test_runs_without_a_name(self, tmp_path):
+        run_and_serialize_profiling_experiment(
+            Chip(5, 5),
+            data_directory=tmp_path / "data",
+            location=0.01,
+            seed=3,
+            noise_model="uniform",
+            deviation=0.0,
+            **{**SMALL, "additional_label": None},
+        )
+        assert list(load_profile_runs([3], tmp_path / "data")) == [3]
+
+
 class TestCouplerFlags:
     def test_default_keeps_couplers_derived(self, tmp_path):
         chip = _run(Chip(5, 5), tmp_path)
@@ -113,6 +138,7 @@ class TestCouplerFlags:
             coupler_seed=4,
             correlation=0.5,
         )
+        serialize.set_data_dir(tmp_path / "data")
         exp = serialize.import_latest("*t_d3*")
         assert exp.chip.spec.coupler_model == RandomGaussian(0.05, 0.01, seed=4)
         assert exp.chip.spec.coupler_correlation == 0.5
@@ -162,9 +188,9 @@ class TestSaveConfiguration:
             "correlation": 0.6,
             "max_errors": None,
         }
-        save_configuration(dict(args), chip, "cfg")
+        save_configuration(dict(args), chip, "cfg", tmp_path / "data")
 
-        text = (serialize.get_data_dir() / "cfg.txt").read_text().split()
+        text = (tmp_path / "data" / "cfg.txt").read_text().split()
         assert text[text.index("--seed") + 1] == str(chip.spec.noise_model.seed)
         assert text[text.index("--coupler_seed") + 1] == str(
             chip.spec.coupler_model.seed
@@ -183,18 +209,22 @@ class TestSaveConfiguration:
         malformed token."""
         chip = _run(Chip(5, 5), tmp_path, seed=1)
 
-        save_configuration({"name": "cfg", "distances": [3, 5, 7]}, chip, "cfg")
+        save_configuration(
+            {"name": "cfg", "distances": [3, 5, 7]}, chip, "cfg", tmp_path / "data"
+        )
 
-        lines = (serialize.get_data_dir() / "cfg.txt").read_text().splitlines()
+        lines = (tmp_path / "data" / "cfg.txt").read_text().splitlines()
         at = lines.index("--distances")
         assert lines[at + 1 : at + 4] == ["3", "5", "7"]
 
     def test_scalar_flags_write_a_single_line(self, tmp_path):
         chip = _run(Chip(5, 5), tmp_path, seed=1)
 
-        save_configuration({"name": "cfg", "shots": 200_000}, chip, "cfg")
+        save_configuration(
+            {"name": "cfg", "shots": 200_000}, chip, "cfg", tmp_path / "data"
+        )
 
-        lines = (serialize.get_data_dir() / "cfg.txt").read_text().splitlines()
+        lines = (tmp_path / "data" / "cfg.txt").read_text().splitlines()
         assert lines[lines.index("--shots") + 1] == "200000"
 
 
