@@ -16,9 +16,10 @@ def _si1000(single_qubit: float) -> Ruleset:
     SI1000 prices a circuit in units of one rate p: two-qubit gates at p, single-qubit
     Cliffords and idling at p/10, initialisation and resonator idling at 2p, and
     measurement at 5p. Here p is read per operation: the coupler for a two-qubit gate,
-    the qubits it acts on otherwise. Preparation and readout are covered in both bases:
-    `R`/`M` get X flips and `RX`/`MX` get Z flips, so `memory_x` and `memory_z` tiles
-    carry the same noise.
+    the qubits it acts on otherwise. As in the paper's Table 1, the rules stack: a qubit
+    idling while others are measured or reset gets both Idle and ResonatorIdle.
+    Preparation and readout are covered in both bases: `R`/`M` get X flips and `RX`/`MX`
+    get Z flips, so `memory_x` and `memory_z` tiles carry the same noise.
 
     Args:
         single_qubit: The multiplier on every single-qubit channel; 1 is SI1000 itself.
