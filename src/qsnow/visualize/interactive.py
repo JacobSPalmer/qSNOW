@@ -8,6 +8,7 @@ from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Optional, Union
 
+from qsnow.helpers.paths import claim_stamped_path, get_data_dir
 from qsnow.visualize.visualize import (
     VisualizationStyle,
     _apply_frame,
@@ -377,12 +378,8 @@ def _size_label(chip: Chip) -> str:
 
 def _export_path(path: Optional[Union[str, Path]], name: str) -> Path:
     """`path`, else a fresh `<name>_<timestamp>.html` under the data directory."""
-    # deferred import: qsnow.helpers.serialize imports the experiment stack,
-    # which imports this package (same pattern as Experiment.save)
-    from qsnow.helpers.serialize import _claim_stamped_path, get_data_dir
-
     if path is None:
-        path = _claim_stamped_path(get_data_dir() / "html", name, ".html")
+        path = claim_stamped_path(get_data_dir() / "html", name, ".html")
     else:
         path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

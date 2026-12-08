@@ -11,13 +11,12 @@ from stim import Circuit
 
 from qsnow.experiments.experiment import Experiment, ResultsLike
 from qsnow.experiments.profiling.runs import (
-    PathLike,
     ProfileRun,
     ProfileRunSet,
-    _data_dir,
     profile_label,
 )
 from qsnow.experiments.sampling import DEFAULT_SAMPLING_BATCH_SIZE, ErrorFloorSampler
+from qsnow.helpers.paths import PathLike, using_data_dir
 from qsnow.interface.chip import Chip, LogicalTile
 from qsnow.interface.models import Coord
 
@@ -42,7 +41,7 @@ class ProfilingExp(Experiment):
         if not self.profile:
             self.profile = self.chip.candidate_placements(self.tile)
 
-    #TODO (qol - low) make this more concise/informative
+    # TODO (qol - low) make this more concise/informative
     def _default_progress_title(self) -> str:
         return f"Profiling - Tile({self.tile.spec.generator_args})"
 
@@ -187,7 +186,7 @@ class ProfilingExp(Experiment):
 
         runs: ProfileRunSet = {}
         t_start = perf_counter()
-        with _data_dir(directory if save else None):
+        with using_data_dir(directory if save else None):
             for tile, d in zip(tiles, distances):
                 exp = cls(chip, tile)
                 name = profile_label(label, d, exp.chip)

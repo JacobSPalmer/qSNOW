@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
 
-from qsnow.experiments.profiling.runs import PathLike
+from qsnow.helpers.paths import PathLike
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure

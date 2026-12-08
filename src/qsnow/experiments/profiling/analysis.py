@@ -24,7 +24,8 @@ import pandas as pd
 from scipy.stats import linregress
 from scipy.stats import t as student_t
 
-from qsnow.experiments.profiling.runs import RUNTIME_PHASES, PathLike, ProfileRunSet
+from qsnow.experiments.profiling.runs import RUNTIME_PHASES, ProfileRunSet
+from qsnow.helpers.paths import PathLike
 
 __all__ = [
     "LambdaFit",

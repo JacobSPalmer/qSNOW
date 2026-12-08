@@ -40,12 +40,10 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import re
 from collections.abc import Callable, Hashable
-from datetime import datetime
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Union
 from warnings import warn
 
 from stim import Circuit
@@ -53,6 +51,14 @@ from stim import Circuit
 from qsnow.experiments.experiment import Experiment, ExperimentResults
 from qsnow.experiments.profiling.game import ProfilingExp
 from qsnow.helpers.migrations import _export_stamp, _is_tile_record, _migrate
+from qsnow.helpers.paths import (
+    claim_stamped_path,
+    export_order,
+    flake_ref,
+    get_data_dir,
+    resolve_flake_ref,
+)
+from qsnow.helpers.paths import set_data_dir as set_data_dir
 from qsnow.interface.chip import Chip, LogicalTile
 from qsnow.interface.codes.rsc import SCTile
 from qsnow.interface.lattice import lattice_by_name
@@ -71,90 +77,6 @@ from qsnow.interface.rules import (
 logger = logging.getLogger(__name__)
 
 
-def _find_repo_root() -> Path:
-    """Locate the repository root so `data/` is stable regardless of the caller's cwd."""
-    for parent in [Path.cwd(), *Path.cwd().parents]:
-        if (parent / ".git").exists() or (parent / "pyproject.toml").exists():
-            return parent
-    # cwd is outside the repo; fall back to the source layout (src/qsnow/helpers -> root)
-    return Path(__file__).resolve().parents[3]
-
-
-# TODO - consider moving this to platform specific cache location
-# TODO - move the default to be a part of the package-wide configuration file when refactoring for package distribution
-# Default export root: `data/` at the repo root. Override with set_data_dir()
-# for tests, notebooks, or an absolute location.
-_DEFAULT_DATA_DIR = _find_repo_root() / "data"
-_DATA_DIR = _DEFAULT_DATA_DIR
-
-_TIMESTAMP_FORMAT = "%Y-%m-%d_%H-%M-%S"
-# `_<timestamp>` and an optional same-second counter, at the end of a filename stem.
-_STAMP_SUFFIX = re.compile(
-    r"_(?P<time>\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})(?:_(?P<n>\d+))?$"
-)
-
-
-def get_timestamp(format: str = _TIMESTAMP_FORMAT) -> str:
-    return datetime.now().strftime(format)
-
-
-def _claim_stamped_path(folder: Path, name: str, suffix: str = ".flake") -> Path:
-    """Create an empty `<name>_<timestamp><suffix>` file in `folder` and return it.
-
-    Exports within one second share a timestamp, so the second and later ones take a
-    counter, `<name>_<timestamp>_<n><suffix>`, which `_split_stamp` orders after the
-    first. The file is created exclusively, so no other export can claim the same path.
-
-    Args:
-        folder: Directory to create the file in; created if missing.
-        name: The filename before the timestamp.
-        suffix: The file extension, dot included.
-    """
-    folder.mkdir(parents=True, exist_ok=True)
-    stamp = get_timestamp()
-    n = 0
-    while True:
-        counter = f"_{n}" if n else ""
-        path = folder / f"{name}_{stamp}{counter}{suffix}"
-        try:
-            path.touch(exist_ok=False)
-            return path
-        except FileExistsError:
-            n += 1
-
-
-def _split_stamp(stem: str) -> Optional[Tuple[str, datetime, int]]:
-    """Split an auto-named file's stem into its name, timestamp and same-second counter.
-
-    Returns:
-        `(name, time, n)`, with `n` 0 for the first export of its second, or None if
-        the stem does not end in a timestamp.
-    """
-    match = _STAMP_SUFFIX.search(stem)
-    if match is None:
-        return None
-    try:
-        time = datetime.strptime(match["time"], _TIMESTAMP_FORMAT)
-    except ValueError:
-        return None
-    return stem[: match.start()], time, int(match["n"] or 0)
-
-
-def _export_order(path: Path) -> Tuple[datetime, int, float]:
-    """Sort key putting exported files in the order they were written.
-
-    Auto-named files sort by the timestamp in their name, then its same-second
-    counter. A file whose name carries no timestamp sorts by its modification time,
-    which also breaks any remaining tie.
-    """
-    mtime = path.stat().st_mtime
-    parsed = _split_stamp(path.stem)
-    if parsed is None:
-        return datetime.fromtimestamp(mtime), 0, mtime
-    _, time, n = parsed
-    return time, n, mtime
-
-
 def _write_flake(
     obj: Any,
     path: Optional[Union[str, Path]],
@@ -170,14 +92,14 @@ def _write_flake(
     Args:
         obj: The object being exported; picks the data subfolder of an auto-named path.
         path: Where to write. None claims `<name>_<timestamp>.flake` under the data
-            root with `_claim_stamped_path`, which is removed again if building fails.
+            root with `claim_stamped_path`, which is removed again if building fails.
         name: The auto-named file's name before the timestamp.
         build: Makes the flake dict; given `path` so it can name files relative to it.
         indent: Passed to `json.dumps`.
     """
     claimed = path is None
     if claimed:
-        path = _claim_stamped_path(_DATA_DIR / _subfolder(obj), name)
+        path = claim_stamped_path(get_data_dir() / _kind(obj).folder, name)
     path = Path(path)
     try:
         text = json.dumps(build(path), indent=indent)
@@ -188,92 +110,6 @@ def _write_flake(
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
     return path
-
-
-def set_data_dir(path: Optional[Union[str, Path]] = None) -> None:
-    """
-    Change the root folder used for automatic export paths.
-    Call with no argument to restore the default (`data/` at the repo root).
-    """
-    global _DATA_DIR
-    _DATA_DIR = Path(path) if path is not None else _DEFAULT_DATA_DIR
-    logger.info(f"Data directory set to {_DATA_DIR}.")
-
-
-def get_data_dir() -> Path:
-    """
-    The current root folder used for automatic export paths.
-    """
-    return _DATA_DIR
-
-
-def flake_ref(target: Union[str, Path], relative_to: Optional[Union[str, Path]]) -> str:
-    """
-    How one flake names another on disk: a path relative to the referring flake's
-    own directory (just the filename in the usual layout, where a setup and its
-    results are siblings under `experiments/`), so a data folder can be moved or
-    renamed as a unit without breaking the link. When the referring flake has no
-    location yet, the target is named absolutely, which is the only thing that
-    still resolves. `resolve_flake_ref` is the inverse.
-    """
-    target = Path(target).resolve()
-    if relative_to is None:
-        return str(target)
-    return os.path.relpath(target, Path(relative_to).resolve().parent)
-
-
-def resolve_flake_ref(ref: str, relative_to: Optional[Union[str, Path]]) -> Path:
-    """The path a `flake_ref` written into the flake at `relative_to` points at."""
-    path = Path(ref)
-    if path.is_absolute() or relative_to is None:
-        return path
-    return Path(relative_to).parent / path
-
-
-def _subfolder(obj: Any) -> str:
-    match obj:
-        case Chip():
-            return "chips"
-        case LogicalTile():
-            return "tiles"
-        case Experiment():
-            return "experiments"
-        case _:
-            raise TypeError(f"Cannot serialize object of type {type(obj).__name__}.")
-
-
-def _prefix(obj: Any) -> str:
-    """
-    Object-kind prefix that starts every auto-generated filename.
-    """
-    match obj:
-        case QuiltedChip():
-            return "quilt"
-        case Chip():
-            return "chip"
-        case LogicalTile():
-            return "tile"
-        case Experiment():
-            return "experiment"
-        case _:
-            raise TypeError(f"Cannot serialize object of type {type(obj).__name__}.")
-
-
-def _label(obj: Any) -> str:
-    """
-    Default descriptor/name used when no explicit label is given.
-    """
-    match obj:
-        case Chip():
-            return f"{obj.unit_dims[0]}x{obj.unit_dims[1]}"
-        case LogicalTile():
-            return obj.tag.name or obj.spec.tile_type or type(obj).__name__.lower()
-        case ProfilingExp():
-            return f"profiling_{obj.tile.tag.name or type(obj.tile).__name__.lower()}"
-        case Experiment():
-            return type(obj).__name__.lower()
-        case _:
-            raise TypeError(f"Cannot serialize object of type {type(obj).__name__}.")
 
 
 # TODO - add docstrings to public functions (and relevant private functions if appropriate)
@@ -764,7 +600,7 @@ def export_results(
     setup export. Auto-organized as `data/experiments/results_<label>_<ts>.flake`.\n
     Prefer `exp.save_results()`, which also records the back-link on the experiment.
     """
-    name = f"results_{label or _label(exp)}"
+    name = f"results_{label or _kind(exp).label(exp)}"
     return _write_flake(exp, path, name, lambda p: results_to_dict(exp, p), indent)
 
 
@@ -773,21 +609,62 @@ def export_results(
 # ------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _Kind:
+    """How one serializable type is filed and converted.
+
+    Attributes:
+        folder: Subfolder of the data root its auto-named exports go in.
+        prefix: Start of every auto-named export's filename.
+        label: Descriptor used in the filename when no label is given.
+        to_dict: Converter to a flake dict.
+    """
+
+    folder: str
+    prefix: str
+    label: Callable[[Any], str]
+    to_dict: Callable[[Any], Dict]
+
+
+def _size_label(chip: Chip) -> str:
+    return f"{chip.unit_dims[0]}x{chip.unit_dims[1]}"
+
+
+# Most specific type first: the first `isinstance` match wins.
+_KINDS: Dict[type, _Kind] = {
+    QuiltedChip: _Kind("chips", "quilt", _size_label, quilt_to_dict),
+    Chip: _Kind("chips", "chip", _size_label, chip_to_dict),
+    LogicalTile: _Kind(
+        "tiles",
+        "tile",
+        lambda t: t.tag.name or t.spec.tile_type or type(t).__name__.lower(),
+        tile_to_dict,
+    ),
+    ProfilingExp: _Kind(
+        "experiments",
+        "experiment",
+        lambda e: f"profiling_{e.tile.tag.name or type(e.tile).__name__.lower()}",
+        profiling_exp_to_dict,
+    ),
+    Experiment: _Kind(
+        "experiments",
+        "experiment",
+        lambda e: type(e).__name__.lower(),
+        experiment_to_dict,
+    ),
+}
+
+
+def _kind(obj: Any) -> _Kind:
+    for cls, kind in _KINDS.items():
+        if isinstance(obj, cls):
+            return kind
+    raise TypeError(f"Cannot serialize object of type {type(obj).__name__}.")
+
+
 def to_dict(obj: Any) -> Dict:
     """Serialize a supported qSNOW object into a .flake JSON-safe dict."""
-    match obj:
-        case QuiltedChip():
-            return quilt_to_dict(obj)
-        case Chip():
-            return chip_to_dict(obj)
-        case LogicalTile():
-            return tile_to_dict(obj)
-        case ProfilingExp():
-            return profiling_exp_to_dict(obj)
-        case Experiment():
-            return experiment_to_dict(obj)
-        case _:
-            raise TypeError(f"Cannot serialize object of type {type(obj).__name__}.")
+    return _kind(obj).to_dict(obj)
 
 
 def from_dict(data: Dict) -> Any:
@@ -843,7 +720,8 @@ def export_flake(
         # every serializable kind carries a Tag; desc is object state so it round-trips
         # TODO - decide whether `desc` overwrites or appends to an existing description
         obj.tag.desc = desc
-    name = f"{_prefix(obj)}_{label or _label(obj)}"
+    kind = _kind(obj)
+    name = f"{kind.prefix}_{label or kind.label(obj)}"
     return _write_flake(obj, path, name, lambda _: to_dict(obj), indent)
 
 
@@ -910,7 +788,7 @@ def list_exports(pattern: str = "*", kind: Optional[str] = None) -> List[Path]:
     """
     List exported .flake files under the data root, newest first.
 
-    Newest means latest timestamp in the filename (see `_export_order`), so the order
+    Newest means latest timestamp in the filename (see `export_order`), so the order
     survives copying files, which resets their modification times.
 
     `pattern` glob-matches from the start of the filename (e.g. "chip*", "tile_rsc*d3").
@@ -918,7 +796,7 @@ def list_exports(pattern: str = "*", kind: Optional[str] = None) -> List[Path]:
     label-only searches like "d3-20x20chip" find `experiment_d3-20x20chip_...`.
     `kind` restricts the search to one subfolder ('chips', 'tiles', 'experiments').
     """
-    root = _DATA_DIR / kind if kind else _DATA_DIR
+    root = get_data_dir() / kind if kind else get_data_dir()
 
     def _glob(pat: str) -> List[Path]:
         pat = pat.removesuffix(".flake")
@@ -928,7 +806,7 @@ def list_exports(pattern: str = "*", kind: Optional[str] = None) -> List[Path]:
     matches = _glob(pattern)
     if not matches and not pattern.startswith("*"):
         matches = _glob(f"*{pattern}")
-    return sorted(matches, key=_export_order, reverse=True)
+    return sorted(matches, key=export_order, reverse=True)
 
 
 def summarize_exports(
@@ -958,7 +836,7 @@ def import_latest(
     matches = list_exports(pattern, kind)
     if not matches:
         raise FileNotFoundError(
-            f"No flakes matching '{pattern}'{f' in {kind}/' if kind else ''} under {_DATA_DIR}/."
+            f"No flakes matching '{pattern}'{f' in {kind}/' if kind else ''} under {get_data_dir()}/."
         )
     if not silent:
         print(

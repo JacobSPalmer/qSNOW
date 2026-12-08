@@ -6,7 +6,7 @@ from statistics import mean
 import pytest
 
 from qsnow.experiments.experiment import Experiment, ExperimentResults
-from qsnow.helpers import serialize
+from qsnow.helpers import paths
 from qsnow.helpers.serialize import (
     export_flake,
     from_dict,
@@ -539,7 +539,7 @@ class TestResultsLinkage:
         assert import_flake(setup_path).results == {}
 
     def test_flake_ref_round_trips(self, tmp_path):
-        from qsnow.helpers.serialize import flake_ref, resolve_flake_ref
+        from qsnow.helpers.paths import flake_ref, resolve_flake_ref
 
         referrer = tmp_path / "experiments" / "setup.flake"
         target = tmp_path / "experiments" / "runs" / "r.flake"
@@ -552,7 +552,7 @@ class TestResultsLinkage:
 
 
 def test_get_timestamp_honours_its_format():
-    from qsnow.helpers.serialize import get_timestamp
+    from qsnow.helpers.paths import get_timestamp
 
     # regression: the argument was accepted and ignored
     assert len(get_timestamp("%Y")) == 4
@@ -967,7 +967,7 @@ class TestExportTimestamps:
 
     @pytest.fixture
     def frozen_clock(self, monkeypatch):
-        monkeypatch.setattr(serialize, "get_timestamp", lambda *_: self.STAMP)
+        monkeypatch.setattr(paths, "get_timestamp", lambda *_: self.STAMP)
 
     def test_same_second_exports_both_survive(self, data_dir, chip, frozen_clock):
         chip.generate_noise(Uniform(0.01))

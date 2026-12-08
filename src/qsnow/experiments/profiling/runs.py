@@ -10,8 +10,7 @@ so a fresh sweep and a reloaded one are the same `ProfileRunSet`. The analysis
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import (
@@ -22,10 +21,11 @@ from typing import (
     Optional,
     Tuple,
     TypeAlias,
-    Union,
 )
 
 import numpy as np
+
+from qsnow.helpers.paths import PathLike, export_order, get_data_dir, split_stamp
 
 if TYPE_CHECKING:
     from qsnow.experiments.experiment import Experiment, ExperimentResults
@@ -40,8 +40,6 @@ __all__ = [
     "load_profile_runs",
     "profile_label",
 ]
-
-PathLike = Union[str, Path]
 
 # Distances profiled and loaded when none are given.
 DEFAULT_DISTANCES = (3, 5, 7, 9, 11, 13, 15, 17)
@@ -75,10 +73,7 @@ def _sweep_of(path: Path, distance: int) -> Optional[Tuple[str, str]]:
     what the flakes of one sweep share across distances. Requiring the chip size right
     after the distance keeps `pilot_d3_x_d5_30x30` from reading as a d3 flake.
     """
-    # deferred import: qsnow.helpers.serialize imports this package
-    from qsnow.helpers.serialize import _split_stamp
-
-    stamped = _split_stamp(path.stem)
+    stamped = split_stamp(path.stem)
     if stamped is None:
         return None
     match = re.fullmatch(
@@ -121,28 +116,6 @@ _INTERVAL_CONFIDENCE = 0.95
 # ------------------------------------------------------------------
 # Loading
 # ------------------------------------------------------------------
-
-
-@contextmanager
-def _data_dir(directory: Optional[PathLike]) -> Iterator[None]:
-    """Point `serialize`'s global data root at `directory` for the duration of the block.
-
-    The root is process-global state, so restore it on the way out - otherwise plotting
-    one directory silently redirects every later export/import in the session.
-    """
-    # deferred import: qsnow.helpers.serialize imports this package
-    from qsnow.helpers import serialize
-
-    if directory is None:
-        yield
-        return
-
-    previous = serialize.get_data_dir()
-    serialize.set_data_dir(directory)
-    try:
-        yield
-    finally:
-        serialize.set_data_dir(previous)
 
 
 @dataclass(frozen=True)
@@ -310,7 +283,7 @@ def load_profile_runs(
     # deferred import: qsnow.helpers.serialize imports this package
     from qsnow.helpers import serialize
 
-    root = Path(directory) if directory is not None else serialize.get_data_dir()
+    root = Path(directory) if directory is not None else get_data_dir()
     found = {d: _sweep_flakes(root, d, label) for d in distances}
 
     named = f" labelled {label!r}" if label is not None else ""
@@ -329,7 +302,7 @@ def load_profile_runs(
     runs: ProfileRunSet = {}
     for d, by_sweep in found.items():
         (paths,) = by_sweep.values()
-        newest = max(paths, key=serialize._export_order)
+        newest = max(paths, key=export_order)
         experiment, results = serialize.import_experiment(newest)
         if results is None:
             raise FileNotFoundError(
