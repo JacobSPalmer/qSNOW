@@ -264,6 +264,20 @@ class TestCrossCorrelation:
         assert np.mean(p) == pytest.approx(0.05, rel=0.1)
         assert stats.skew(p) > 0.3
 
+    @pytest.mark.parametrize("seed", range(10))
+    def test_a_normal_contour_takes_its_own_marginal(self, seed):
+        """The legacy contour reshape centres on its input, so the latent must carry
+        the requested mean before it is reshaped."""
+        chip = Chip(6, 6)
+        chip.generate_noise(NormalContour(0.01, 0.003, seed=3))
+        chip.generate_coupler_noise(
+            NormalContour(0.05, 0.01, seed=seed), correlation=0.5
+        )
+        p = np.array([c.noise.p for c in chip.couplers])
+        assert np.isfinite(p).all() and p.min() > 0.005
+        assert p.mean() == pytest.approx(0.05, rel=0.05)
+        assert p.std() == pytest.approx(0.01, rel=0.25)
+
     def test_an_iid_distribution_can_be_correlated_too(self, landscape):
         landscape.generate_coupler_noise(
             RandomGaussian(0.05, 0.01, seed=4), correlation=1.0

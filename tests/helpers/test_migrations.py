@@ -59,6 +59,8 @@ class TestReadVersion:
             {"major": 0, "minor": True},
             {"major": -1, "minor": 0},
             {"major": "0", "minor": 9},
+            {"major": 0, "minor": 9, "patch": 0, "build": 1},
+            {"major": 0, "minor": 9, "pacth": 1},
             True,
             "0.9.0",
             0.9,
@@ -104,16 +106,20 @@ class TestMigrate:
 
         assert data["format_version"] == _version_dict(_format_version())
 
-    def test_migrations_move_to_current_version(self, monkeypatch):
-        """Test that there are not empty versions such that the current version is higher than any migration upgrade"""
-
+    @pytest.mark.parametrize("bump", [(0, 0, 1), (0, 1, 0)])
+    def test_a_bump_without_a_step_still_imports_with_the_real_registry(
+        self, monkeypatch, bump
+    ):
+        """A patch or minor bump needs no step, so it must not break any import."""
         major, minor, patch = _format_version()
-        monkeypatch.setattr(migrations, "FORMAT_VERSION_MAJOR", major)
-        monkeypatch.setattr(migrations, "FORMAT_VERSION_MINOR", minor + 2)
-        monkeypatch.setattr(migrations, "FORMAT_VERSION_PATCH", patch)
+        monkeypatch.setattr(migrations, "FORMAT_VERSION_MINOR", minor + bump[1])
+        monkeypatch.setattr(migrations, "FORMAT_VERSION_PATCH", patch + bump[2])
 
-        with pytest.raises(ValueError):
-            _migrate({"__qsnow__": "Chip", "format_version": 7})
+        current = _migrate(_stamped((major, minor, patch), length=5))
+        legacy = _migrate({"__qsnow__": "SquarePackingExp", "format_version": 7})
+
+        assert current["length"] == 5
+        assert legacy["__qsnow__"] == "ProfilingExp"
 
     def test_written_by_is_left_as_the_original_writer(self):
         data = _migrate(_stamped(_format_version(), written_by="qsnow 0.0.1"))
@@ -134,5 +140,19 @@ class TestRegistryGuards:
         """A step registered without bumping the version constants would never run."""
         assert max(_MIGRATIONS) <= _format_version()
 
-    def test_current_version_has_a_golden_chip_fixture(self):
-        assert (FIXTURES / f"chip_{_version_str(_format_version())}.flake").exists()
+    @pytest.mark.parametrize("kind", ["chip", "quilt"])
+    def test_current_version_has_a_golden_fixture(self, kind):
+        assert (FIXTURES / f"{kind}_{_version_str(_format_version())}.flake").exists()
+
+    @pytest.mark.parametrize(
+        "fixture", sorted(FIXTURES.glob("*.flake")), ids=lambda p: p.name
+    )
+    def test_every_golden_fixture_still_imports(self, fixture):
+        """A structural change that forgets its migration step breaks an old fixture.
+
+        Minor and patch bumps register no step, so nothing at runtime checks that a
+        bump which did change the structure came with one; this is that check.
+        """
+        from qsnow.helpers.serialize import import_flake
+
+        assert import_flake(fixture) is not None

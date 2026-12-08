@@ -142,11 +142,10 @@ class Grid:
     def select_rect_difference(
         self, origin_A: Coord, bound_A: Coord, origin_B: Coord, bound_B: Coord
     ):
-        # B is grown by half a cell because `difference` yields a closed polygon and
-        # `select` covers boundary points, so B's own outermost qubits would otherwise
-        # survive the subtraction. The margin stays below one coordinate step on a dense
-        # lattice, so it never reaches into a neighbour's qubits.
-        margin = self.lattice.keepout_margin
+        # `difference` yields a closed polygon and `select` covers boundary points, so B
+        # is grown past its own outermost qubits. Half a coordinate step stops short of
+        # the next integer coordinate, where a neighbouring tile's qubits may sit.
+        margin = 0.5
         box_A = box(origin_A[0], origin_A[1], bound_A[0], bound_A[1])
         box_B = box(
             origin_B[0] - margin,

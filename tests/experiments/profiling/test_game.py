@@ -178,7 +178,7 @@ class TestShowAcceptsEitherResultsShape:
     def shown(self, monkeypatch):
         seen = {}
         monkeypatch.setattr(
-            "qsnow.experiments.profiling.game.visualize_interactive",
+            "qsnow.visualize.interactive.visualize_interactive",
             lambda chip, styles, **kw: seen.update(chip=chip, styles=styles, **kw),
         )
         return seen
@@ -231,3 +231,18 @@ class TestShowAcceptsEitherResultsShape:
         )
 
         assert path.exists()
+
+
+def test_importing_the_experiments_does_not_import_the_visualizations():
+    import subprocess
+    import sys
+
+    script = (
+        "import sys, qsnow.experiments; "
+        "print(any(m.startswith('qsnow.visualize') for m in sys.modules))"
+    )
+    out = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+    assert out == "False"

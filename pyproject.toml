@@ -13,7 +13,7 @@ dependencies = [
     "sinter",
     "plotly",
     "matplotlib>=3.8",  # Legend.set_loc, used to pin the stacked CDF legends
-    "nbformat",
+    "pandas",
     "shapely",
     "scipy",
     "pymatching",
@@ -21,14 +21,18 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["ipykernel", "ipywidgets", "ruff"]
-test = ["pytest", "pytest-cov", "kaleido"]
+notebook = ["ipywidgets", "ipykernel", "nbformat", "kaleido"]
+dev = ["qsnow[notebook]", "ruff"]
+test = ["pytest", "pytest-cov", "qsnow[notebook]"]
 
 [tool.setuptools]
 package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"qsnow.visualize" = ["styles/*.mplstyle"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -44,7 +48,7 @@ requires = ["tox>=4.19"]
 env_list = ["py311", "py312", "py313", "py314"]
 
 [tool.tox.env_run_base]
-deps = ["pytest", "kaleido"]
+extras = ["test"]
 commands = [["pytest", { replace = "posargs", default = ["tests"], extend = true }]]
 
 [tool.tox.gh.python]

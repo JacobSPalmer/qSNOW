@@ -133,21 +133,6 @@ class Lattice:
         return (length // self.pitch, height // self.pitch)
 
     @property
-    def keepout_margin(self) -> float:
-        """
-        Extra coordinate margin a footprint reserves beyond its own bound.
-
-        Half a cell - the space a footprint shares with the next lattice site. On the
-        checkerboard this is `1.0`, which is what keeps two tiles from being placed
-        flush against each other; it is preserved rather than dropped because existing
-        chips (and the multi-tile flakes that re-place their tiles on import) were
-        built under it. On a dense lattice it is `0.5`: large enough to defeat
-        Shapely's closed-set `covers` predicate on a footprint's own boundary, small
-        enough to never reach the neighbouring site.
-        """
-        return self.pitch / 2
-
-    @property
     def site_rule(self) -> str:
         """Human-readable statement of what makes a coordinate valid, for error text."""
         if self.pitch == 1:

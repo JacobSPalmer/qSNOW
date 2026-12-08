@@ -456,18 +456,36 @@ class Ruleset:
         qubits: Dict[int, Qubit],
         coupler_at: CouplerLookup,
     ) -> float:
-        """
-        The error rate a channel rule emits: its source's value, times its scalar.
+        """Return the error rate a channel rule emits: its source's value times its scalar.
 
         The single place a rate is decided, so scaling and sourcing stay one concern that
         a ruleset owns rather than something the circuit emitter open-codes.
+
+        Args:
+            channel_rule: The rule being priced.
+            targets: The STIM qubit indices the operation acts on.
+            qubits: STIM index to chip qubit, for the qubits the rule reads.
+            coupler_at: Looks up the coupler joining two chip coordinates.
+
+        Returns:
+            The channel's probability.
+
+        Raises:
+            ValueError: If the scaled rate falls outside [0, 1], naming the rule, so
+                the failure surfaces here rather than as a STIM parse error later.
         """
-        return (
-            self._sources.get(channel_rule.source, Source()).func(
-                targets, qubits, coupler_at
-            )
-            * channel_rule.scalar
+        base = self._sources.get(channel_rule.source, Source()).func(
+            targets, qubits, coupler_at
         )
+        rate = base * channel_rule.scalar
+        if not 0.0 <= rate <= 1.0:
+            raise ValueError(
+                f"Rule {channel_rule.name or channel_rule.channel!r} prices its "
+                f"{channel_rule.channel} at {rate:.4g} ({channel_rule.scalar:g} x the "
+                f"{channel_rule.source} rate {base:.4g}), which is not a probability. "
+                "Lower the chip's rates or the rule's scalar."
+            )
+        return rate
 
     # ------------------------------------------------------------------
     # Rules

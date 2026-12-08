@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
-from datetime import datetime
 from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, Union
@@ -512,17 +511,16 @@ def export_profiling(
     """
     # deferred import: qsnow.helpers.serialize imports the experiment stack,
     # which imports this package (same pattern as Experiment.save)
-    from qsnow.helpers.serialize import _TIMESTAMP_FORMAT, get_data_dir
+    from qsnow.helpers.serialize import _claim_stamped_path, get_data_dir
 
     chip_size_label = f"{exp.chip.unit_dims[0]}x{exp.chip.unit_dims[1]}"
     if title is None:
         title = exp.tag.name or "Profiling Experiment"
     if path is None:
-        stamp = datetime.now().strftime(_TIMESTAMP_FORMAT)
-        path = (
-            get_data_dir()
-            / "html"
-            / f"experiment_profiling_{label or chip_size_label}_{stamp}.html"
+        path = _claim_stamped_path(
+            get_data_dir() / "html",
+            f"experiment_profiling_{label or chip_size_label}",
+            ".html",
         )
     else:
         path = Path(path)
@@ -588,15 +586,16 @@ def export_chip(
     """
     # deferred import: qsnow.helpers.serialize imports the experiment stack,
     # which imports this package (same pattern as Experiment.save)
-    from qsnow.helpers.serialize import _TIMESTAMP_FORMAT, get_data_dir
+    from qsnow.helpers.serialize import _claim_stamped_path, get_data_dir
 
     size_label = f"{chip.unit_dims[0]}x{chip.unit_dims[1]}"
     if title is None:
         title = chip.tag.name or "Chip"
 
     if path is None:
-        stamp = datetime.now().strftime(_TIMESTAMP_FORMAT)
-        path = get_data_dir() / "html" / f"chip_{label or size_label}_{stamp}.html"
+        path = _claim_stamped_path(
+            get_data_dir() / "html", f"chip_{label or size_label}", ".html"
+        )
     else:
         path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

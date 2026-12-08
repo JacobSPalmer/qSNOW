@@ -1,11 +1,19 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from copy import deepcopy
 from itertools import combinations
 from math import ceil
-from typing import Dict, List, Optional, Tuple
+from types import MappingProxyType
+from typing import Dict, List, Mapping, Optional, Tuple, TypeVar
 
-from .chip import _COUPLER_DERIVATIONS, Chip, PlacementRejection, _join_coords
+import numpy as np
+
+from .chip import (
+    Chip,
+    _join_coords,
+    _rate_stats,
+)
 from .models import (
     ChipSpec,
     Coord,
@@ -18,9 +26,10 @@ from .models import (
     coupler_key,
 )
 from .noise import NoiseDistribution
-from .tile import LogicalTile
 
-__all__ = ["QuiltedChip"]
+__all__ = ["QuiltedChip", "rank_by_mean_rate", "shuffled"]
+
+T = TypeVar("T")
 
 
 def _forwarded(name: str) -> property:
@@ -78,8 +87,7 @@ class QuiltedChip(Chip):
         spec: Optional[ChipSpec] = None,
     ):
         _check_modules(modules)
-        #TODO - (naming convention - low) - this should probably be module_map to stikc with the convention used elsewhere (like noise_map, or tile_map, etc.)
-        self.modules: Dict[Coord, Chip] = dict(modules)
+        self._modules: Dict[Coord, Chip] = dict(modules)
         self._owners: Dict[Coord, Tuple[Chip, Coord]] = {}
         self._seams: Dict[CouplerKey, Coupler] = {}
 
@@ -90,7 +98,62 @@ class QuiltedChip(Chip):
             ceil((max(b[axis] for b in bounds) + 1) / lattice.pitch) for axis in (0, 1)
         )
         super().__init__(length, height, tag=tag, spec=spec, lattice=lattice)
+        for module in self.modules.values():
+            module._quilt = self
         self.derive_seam_noise(self.spec.coupler_mode)
+
+    @classmethod
+    def from_grid(
+        cls,
+        chiplets: Sequence[Chip],
+        columns: int,
+        rows: int,
+        *,
+        seam_distribution: Optional[NoiseDistribution] = None,
+        seam_correlation: Optional[float] = None,
+        tag: Optional[Tag] = None,
+    ) -> QuiltedChip:
+        """Build a `columns x rows` quilt of equal-sized `chiplets`, laid edge to edge.
+
+        The chiplets fill the grid in order, each column bottom to top before the next
+        column to its right, so the order of `chiplets` decides which lands where. The
+        quilt stitches copies, so one pool of chiplets can build several quilts (say,
+        ranked and shuffled) that never share state.
+
+        Args:
+            chiplets: Exactly `columns * rows` chips of one size.
+            columns: Modules across.
+            rows: Modules down.
+            seam_distribution: The distribution the seam rates are drawn from (see
+                `generate_seam_noise`). Without one, seams follow their endpoints.
+            seam_correlation: How closely drawn seam rates track their endpoints.
+            tag: The quilt's tag.
+
+        Returns:
+            The stitched quilt.
+
+        Raises:
+            ValueError: If the grid is empty, the count does not fill it, or the sizes
+                differ.
+        """
+        if columns < 1 or rows < 1:
+            raise ValueError(f"A grid needs at least one column and row; given {columns}x{rows}.")
+        if len(chiplets) != columns * rows:
+            raise ValueError(
+                f"A {columns}x{rows} grid holds {columns * rows} chiplets; "
+                f"got {len(chiplets)}."
+            )
+        if len({c.unit_dims for c in chiplets}) > 1:
+            raise ValueError(
+                "Chiplets in a grid must all be the same size; got "
+                f"{sorted({c.unit_dims for c in chiplets})}."
+            )
+        step_x, step_y = chiplets[0].length, chiplets[0].height
+        offsets = [(x * step_x, y * step_y) for x in range(columns) for y in range(rows)]
+        quilt = cls(dict(zip(offsets, (c.copy() for c in chiplets))), tag=tag)
+        if seam_distribution is not None:
+            quilt.generate_seam_noise(seam_distribution, correlation=seam_correlation)
+        return quilt
 
     def _fill_lattice(self) -> None:
         for (dx, dy), module in self.modules.items():
@@ -123,6 +186,11 @@ class QuiltedChip(Chip):
         except KeyError:
             raise KeyError(f"No module owns coordinate {coord}.") from None
 
+    @property
+    def modules(self) -> Mapping[Coord, Chip]:
+        """Each module keyed by its offset; read-only, as the quilt is built from it."""
+        return MappingProxyType(self._modules)
+
     def module_footprints(self) -> Dict[Coord, Tuple[Coord, Coord]]:
         """The `(origin, bound)` each module covers in the quilt, keyed by offset."""
         return {
@@ -131,7 +199,7 @@ class QuiltedChip(Chip):
 
     @property
     def chiplets(self) -> List[Chip]:
-        """The modules/chips, returned as an unordered/unindexed list for convenience."""
+        """The modules as a list, in the order they were given to the quilt."""
         return list(self.modules.values())
 
     @property
@@ -146,19 +214,36 @@ class QuiltedChip(Chip):
 
     def seam(self, a: Coord, b: Coord) -> Coupler:
         """Return the coupler joining `a` and `b`, raising KeyError if they are unlinked."""
+        key = coupler_key(a, b)
         try:
-            return self._seams[coupler_key(a, b)]
+            return self._seams[key]
         except KeyError:
+            if key in self._couplers:
+                raise KeyError(
+                    f"{a} and {b} are joined by a coupler inside one module, not by a "
+                    "seam; use `coupler` for it."
+                ) from None
             raise KeyError(
                 f"No seam between {a} and {b}. On the '{self.lattice.name}' lattice "
                 f"a coupler joins sites one of {self.lattice.neighbor_offsets} apart."
             ) from None
 
+    def noise_stats(self) -> Dict[str, Dict[str, float]]:
+        """
+        `Chip.noise_stats`, plus the seams on their own and the couplers inside modules
+        (`module_coupler`), which together make up `coupler`.
+        """
+        stats = super().noise_stats()
+        stats["seam"] = _rate_stats(self.seam_map.values())
+        stats["module_coupler"] = _rate_stats(
+            n for m in self.modules.values() for n in m.coupler_map.values()
+        )
+        return stats
+
     def derive_seam_noise(self, mode: CouplerMode = "mean") -> None:
         """Set every seam rate from its two endpoints by `mode` (mean, max, min)."""
-        combine = _COUPLER_DERIVATIONS[mode]
         for c in self.seam_couplers:
-            c.noise.p = combine([self.loc(e).noise.p for e in c.ends])
+            c.noise.p = self._endpoint_rate(c, mode)
 
     def generate_seam_noise(
         self, dist: NoiseDistribution, *, correlation: Optional[float] = None
@@ -171,27 +256,35 @@ class QuiltedChip(Chip):
         self._write_coupler_rates({k: n for k, n in rates.items() if k in self._seams})
 
     # ------------------------------------------------------------------
-    # Tile placement
+    # Recipes run on the quilt supersede the modules' own
     # ------------------------------------------------------------------
 
-    def placement_rejection(
-        self,
-        tile: LogicalTile,
-        loc: Coord,
-        *,
-        ignoring: Optional[Tuple[Coord, Coord]] = None,
-    ) -> Optional[PlacementRejection]:
-        """`Chip.placement_rejection`, also rejecting qubits outside every module."""
-        rejection = super().placement_rejection(tile, loc, ignoring=ignoring)
-        if rejection is not None:
-            return rejection
-        if any(c not in self._owners for c in self._landing_coords(tile, loc)):
-            return PlacementRejection(
-                f"Invalid tile placement. Placement at {loc} puts qubits outside every "
-                "module of the quilt.",
-                fatal=False,
-            )
-        return None
+    def generate_noise(self, dist: NoiseDistribution, seed: Optional[int] = None) -> None:
+        super().generate_noise(dist, seed)
+        for module in self._modules.values():
+            module.spec.noise_model = None
+
+    def _derive_coupler_rates(self, mode: CouplerMode) -> None:
+        super()._derive_coupler_rates(mode)
+        for module in self._modules.values():
+            module.spec.coupler_mode = mode
+
+    def _clear_coupler_model(self) -> None:
+        super()._clear_coupler_model()
+        for module in self._modules.values():
+            module._clear_coupler_model()
+
+    def transposed(self) -> QuiltedChip:
+        """Not supported for a quilt.
+
+        Raises:
+            NotImplementedError: Always; transposing a quilt would also have to
+                transpose every module and its offset.
+        """
+        raise NotImplementedError(
+            "A QuiltedChip cannot be transposed; transpose its modules and stitch them "
+            "at transposed offsets instead."
+        )
 
     # ------------------------------------------------------------------
     # Input/output
@@ -203,8 +296,8 @@ class QuiltedChip(Chip):
 
         Optionally, the tiles placed on the quilt can be deep copied as well.
         """
-        new_quilt = QuiltedChip(
-            {offset: p.copy() for offset, p in self.modules.items()},
+        new_quilt = type(self)(
+            {offset: p.copy() for offset, p in self._modules.items()},
             tag=deepcopy(self.tag),
             spec=deepcopy(self.spec),
         )
@@ -212,6 +305,22 @@ class QuiltedChip(Chip):
         if copy_tiles:
             new_quilt.add_tiles({c: t.copy() for c, t in self.tile_map.items()})
         return new_quilt
+
+
+# ----------------------------------------------------------------------
+# Chiplet ordering
+# ----------------------------------------------------------------------
+
+
+def rank_by_mean_rate(chips: Sequence[Chip]) -> List[Chip]:
+    """`chips` from the lowest mean qubit rate to the highest; ties keep their order."""
+    return sorted(chips, key=lambda c: c.noise_stats()["qubit"]["mean"])
+
+
+def shuffled(items: Sequence[T], seed: Optional[int] = None) -> List[T]:
+    """A copy of `items` in a random order that is reproducible for a given `seed`."""
+    order = np.random.default_rng(seed).permutation(len(items))
+    return [items[i] for i in order]
 
 
 def _check_modules(modules: Dict[Coord, Chip]) -> None:
@@ -224,6 +333,12 @@ def _check_modules(modules: Dict[Coord, Chip]) -> None:
     if len({id(p) for p in modules.values()}) < len(modules):
         raise ValueError(
             "Each module must be a distinct Chip; copy a chip to reuse it."
+        )
+    taken = [o for o, m in modules.items() if m._quilt is not None]
+    if taken:
+        raise ValueError(
+            f"The module at {taken[0]} already belongs to another quilt; stitch a copy "
+            "of it (`chip.copy()`) instead."
         )
     if any(ox < 0 or oy < 0 for ox, oy in modules):
         raise ValueError("Module offsets must be non-negative coordinates.")

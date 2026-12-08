@@ -1,30 +1,35 @@
+from __future__ import annotations
+
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from time import perf_counter
-from typing import Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 import sinter
 from stim import Circuit
 
 from qsnow.experiments.experiment import Experiment, ResultsLike
+from qsnow.experiments.profiling.runs import (
+    PathLike,
+    ProfileRun,
+    ProfileRunSet,
+    _data_dir,
+    profile_label,
+)
 from qsnow.experiments.sampling import (  # noqa: F401  (re-exported for callers)
     DEFAULT_SAMPLING_BATCH_SIZE,
     ErrorFloorSampler,
 )
 from qsnow.interface.chip import Chip, LogicalTile
 from qsnow.interface.models import Coord
-from qsnow.visualize import (
-    VisualizationStyle,
-    custom_heatmap_style,
-    noise_heatmap_style,
-    packing_profile_style,
-    visualize_interactive,
-)
+
+if TYPE_CHECKING:
+    from qsnow.visualize.visualize import VisualizationStyle
 
 logger = logging.getLogger(__name__)
 
-# TODO - rename and refactor the subdirectory listings for this, game is sort of outdated reference to past implementation plans atp
+
 @dataclass
 class ProfilingExp(Experiment):
     chip: Chip
@@ -33,7 +38,7 @@ class ProfilingExp(Experiment):
     results: Dict = field(default_factory=dict)
 
     def __post_init__(self):
-        # NOTE - probably a better way to do this, but  safest to always create a copy so as to not accidentally work on the same chip
+        # run() places and moves the tile, so work on copies, never the caller's
         self.tile = self.tile.copy()
         self.chip = self.chip.copy()
         super().__init__()
@@ -139,7 +144,6 @@ class ProfilingExp(Experiment):
                 for s in run.stats
             }
             # TODO - the stats is stored in config rn but will need to be moved to it's own subdictionary, which will likely require a migration
-            # TODO - create minor versioning in the serialize code
             self.config.update(
                 **sampler.run_config(),
                 stats={
@@ -151,6 +155,65 @@ class ProfilingExp(Experiment):
             )
 
         return self.results
+
+    @classmethod
+    def sweep(
+        cls,
+        chip: Chip,
+        tiles: Sequence[LogicalTile],
+        *,
+        label: str = "",
+        directory: Optional[PathLike] = None,
+        save: bool = True,
+        **run_kwargs,
+    ) -> ProfileRunSet:
+        """Profile each of `tiles` across `chip`, one experiment per code distance.
+
+        Each distance's experiment is named `profile_label(label, d, chip)`, and with
+        `save` its experiment and results flakes are written under that name, which is
+        what `load_profile_runs(label=label)` reads back. A fresh sweep and a reload of
+        it are therefore interchangeable.
+
+        Args:
+            chip: The chip to profile; each experiment works on its own copy.
+            tiles: One tile per code distance; every `spec.distance` must be distinct.
+            label: The sweep's name, the prefix of every experiment and flake name.
+            directory: Where the flakes are saved. Defaults to the configured data root.
+            save: Whether to write each distance's flakes.
+            **run_kwargs: Passed to every `run()`.
+
+        Returns:
+            The sweep's runs, keyed by distance.
+
+        Raises:
+            ValueError: If a tile has no distance, or two tiles share one.
+        """
+        distances = [tile.spec.distance for tile in tiles]
+        if None in distances or len(set(distances)) != len(distances):
+            raise ValueError(
+                "A sweep keys its runs by code distance, so every tile needs a distinct "
+                f"`spec.distance`; got {distances}."
+            )
+
+        runs: ProfileRunSet = {}
+        t_start = perf_counter()
+        with _data_dir(directory if save else None):
+            for tile, d in zip(tiles, distances):
+                exp = cls(chip, tile)
+                name = profile_label(label, d, exp.chip)
+                exp.tag.name = name
+                logger.info(f"Profiling distance {d}...")
+                exp.run(**run_kwargs)
+                if save:
+                    logger.info(f"Experiment saved to {exp.save(label=name)}")
+                    logger.info(f"Results saved to {exp.save_results(label=name)}")
+                runs[d] = ProfileRun(
+                    distance=d, experiment=exp, results=exp._results_record()
+                )
+        logger.info(
+            f"Profiled {len(tiles)} distance(s) in {perf_counter() - t_start:.3g}s."
+        )
+        return runs
 
     # ------------------------------------------------------------------
     # Simulation
@@ -189,6 +252,12 @@ class ProfilingExp(Experiment):
         self, results: Optional[ResultsLike] = None
     ) -> Dict[str, VisualizationStyle]:
         """The view bundle for `show`: chip-level views plus LER/placement results."""
+        from qsnow.visualize.visualize import (
+            custom_heatmap_style,
+            noise_heatmap_style,
+            packing_profile_style,
+        )
+
         ler_map = {
             k: v["ler"] for k, v in self._results_record(results).results.items()
         }
@@ -241,6 +310,8 @@ class ProfilingExp(Experiment):
         *,
         extra_styles: Optional[Mapping[str, VisualizationStyle]] = None,
     ):
+        from qsnow.visualize.interactive import visualize_interactive
+
         styles = self._interactive_styles(results)
         styles.update(extra_styles or {})
         visualize_interactive(

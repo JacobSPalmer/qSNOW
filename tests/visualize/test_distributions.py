@@ -120,6 +120,9 @@ class TestPanels:
         """Matches `ler_cdf(title=False)`: every figure suppresses captions alike."""
         assert _histo(chip, title=False).get_suptitle() == ""
 
+    def test_add_title_alone_is_drawn_when_the_title_is_off(self, chip):
+        assert _histo(chip, title=False, add_title="note").get_suptitle() == "note"
+
     def test_figsize_overrides_the_computed_default(self, chip):
         assert tuple(_histo(chip, figsize=(9.0, 4.0)).get_size_inches()) == (9.0, 4.0)
 

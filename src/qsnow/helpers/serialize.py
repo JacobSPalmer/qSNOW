@@ -1,32 +1,31 @@
 """
 JSON import/export for qSNOW objects as flakes.
 
-All qSNOW objects support exporting as .flake files, which is a serialized qSNOW configuration
-file containing all relevant attributes and information used to 1:1 regenerate the qSNOW object.
-The flakes are human-readable JSON files with the intent that the flakes can be readily ingested
-by other tooling or pipelines can without any dependency on qSNOW itself.
+A flake (`.flake`) is a human-readable JSON file holding everything needed to rebuild
+a qSNOW object with the exact same setup, so other tooling or pipelines can read it
+without depending on qSNOW itself.
 
-The qSNOW serialization library supports round-tripping (~1:~1 import-export) of
 `Chip`, `QuiltedChip`, `LogicalTile` (and code subclasses like `SCTile`),
-`ProfilingExp`, and the generic `Experiment` through JSON files (.flake) files,
-capturing everything needed to rebuild the object with the exact same setup:
+`ProfilingExp` and the generic `Experiment` all round-trip through flakes:
 
     from qsnow.helpers.serialize import export_flake, import_flake, import_latest
 
-    export_flake(chip)                      # -> data/chips/chip_5x5_<timestamp>.flake
-    export_flake(quilt)                     # -> data/chips/quilt_10x5_<timestamp>.flake
-    export_flake(tile)                      # -> data/tiles/tile_rsc_memory_z_d3_<timestamp>.flake
-    export_flake(experiment, label='exp1')  # -> data/experiment/
-    chip = import_latest("chip")            # newest matching export
+    export_flake(chip)                # -> data/chips/chip_5x5_<timestamp>.flake
+    export_flake(quilt)               # -> data/chips/quilt_10x5_<timestamp>.flake
+    export_flake(tile)                # -> data/tiles/tile_rsc_memory_z_d3_<timestamp>.flake
+    export_flake(exp, label="exp1")   # -> data/experiments/experiment_exp1_<timestamp>.flake
+    chip = import_latest("chip")      # newest matching export
     chip = import_flake("data/chips/chip_5x5_2026-07-10_12-00-00.flake")
-    export_flake(chip, "somewhere/else.flake")  # explicit path still works, but will not use default naming scheme
+    export_flake(chip, "somewhere/else.flake")  # explicit path, no default naming
+
+Exports made within the same second are kept apart by a counter after the timestamp
+(`..._12-00-00_1.flake`), so an auto-named export never overwrites another.
 
 Notes:
   - Ruleset injection rules are fully serialized and restored on every tile type,
     code subclasses included. Custom triggers/filters/sources (beyond the built-in
     defaults) hold arbitrary callables and cannot be serialized; a warning is
-    raised if any are present at export (the handling of serializing arbitrary
-    callables is a TODO feature down the line when i have time to circle back)
+    raised if any are present at export.
   - Code subclasses (e.g. `SCTile`) are rebuilt through their own constructor
     using the spec's `generator_args`; `tile_from_dict` then restores the stored
     tag and ruleset on top. Additional subclasses are registered with
@@ -34,30 +33,26 @@ Notes:
   - Exports are stamped with a MAJOR.MINOR.PATCH `format_version` and the qsnow
     release that wrote them (`written_by`); older flakes are upgraded in memory on
     import. Versioning and every migration live in `qsnow.helpers.migrations`, which
-    also lists what an export-structure change must do. v0.8.0 renamed the
-    `SquarePackingExp` record to `ProfilingExp`.
+    also lists what an export-structure change must do.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Hashable
 from datetime import datetime
-from logging import getLogger
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 from warnings import warn
 
 from stim import Circuit
 
-logger = getLogger(__name__)
-
-import logging
-
 from qsnow.experiments.experiment import Experiment, ExperimentResults
 from qsnow.experiments.profiling.game import ProfilingExp
-from qsnow.helpers.migrations import _export_stamp, _migrate
+from qsnow.helpers.migrations import _export_stamp, _is_tile_record, _migrate
 from qsnow.interface.chip import Chip, LogicalTile
 from qsnow.interface.codes.rsc import SCTile
 from qsnow.interface.lattice import lattice_by_name
@@ -93,10 +88,101 @@ _DEFAULT_DATA_DIR = _find_repo_root() / "data"
 _DATA_DIR = _DEFAULT_DATA_DIR
 
 _TIMESTAMP_FORMAT = "%Y-%m-%d_%H-%M-%S"
+# `_<timestamp>` and an optional same-second counter, at the end of a filename stem.
+_STAMP_SUFFIX = re.compile(
+    r"_(?P<time>\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})(?:_(?P<n>\d+))?$"
+)
 
 
 def get_timestamp(format: str = _TIMESTAMP_FORMAT) -> str:
     return datetime.now().strftime(format)
+
+
+def _claim_stamped_path(folder: Path, name: str, suffix: str = ".flake") -> Path:
+    """Create an empty `<name>_<timestamp><suffix>` file in `folder` and return it.
+
+    Exports within one second share a timestamp, so the second and later ones take a
+    counter, `<name>_<timestamp>_<n><suffix>`, which `_split_stamp` orders after the
+    first. The file is created exclusively, so no other export can claim the same path.
+
+    Args:
+        folder: Directory to create the file in; created if missing.
+        name: The filename before the timestamp.
+        suffix: The file extension, dot included.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = get_timestamp()
+    n = 0
+    while True:
+        counter = f"_{n}" if n else ""
+        path = folder / f"{name}_{stamp}{counter}{suffix}"
+        try:
+            path.touch(exist_ok=False)
+            return path
+        except FileExistsError:
+            n += 1
+
+
+def _split_stamp(stem: str) -> Optional[Tuple[str, datetime, int]]:
+    """Split an auto-named file's stem into its name, timestamp and same-second counter.
+
+    Returns:
+        `(name, time, n)`, with `n` 0 for the first export of its second, or None if
+        the stem does not end in a timestamp.
+    """
+    match = _STAMP_SUFFIX.search(stem)
+    if match is None:
+        return None
+    try:
+        time = datetime.strptime(match["time"], _TIMESTAMP_FORMAT)
+    except ValueError:
+        return None
+    return stem[: match.start()], time, int(match["n"] or 0)
+
+
+def _export_order(path: Path) -> Tuple[datetime, int, float]:
+    """Sort key putting exported files in the order they were written.
+
+    Auto-named files sort by the timestamp in their name, then its same-second
+    counter. A file whose name carries no timestamp sorts by its modification time,
+    which also breaks any remaining tie.
+    """
+    mtime = path.stat().st_mtime
+    parsed = _split_stamp(path.stem)
+    if parsed is None:
+        return datetime.fromtimestamp(mtime), 0, mtime
+    _, time, n = parsed
+    return time, n, mtime
+
+
+def _write_flake(
+    path: Path,
+    build: Callable[[Path], Dict],
+    indent: Optional[int],
+    *,
+    claimed: bool = False,
+) -> Path:
+    """Write `build(path)` to `path` as JSON and return `path`.
+
+    The JSON is rendered before the file is opened, so a failed export never leaves
+    a truncated flake behind.
+
+    Args:
+        path: Where to write.
+        build: Makes the flake dict; given `path` so it can name files relative to it.
+        indent: Passed to `json.dumps`.
+        claimed: Whether `path` was just claimed by `_claim_stamped_path`; if so it is
+            removed again when building fails.
+    """
+    try:
+        text = json.dumps(build(path), indent=indent)
+    except BaseException:
+        if claimed:
+            path.unlink(missing_ok=True)
+        raise
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
 
 
 def set_data_dir(path: Optional[Union[str, Path]] = None) -> None:
@@ -193,7 +279,7 @@ def _label(obj: Any) -> str:
 
 
 def _coord_to_key(coord: Coord) -> str:
-    return f"{coord[0]},{coord[1]}"
+    return ",".join(str(c) for c in coord)
 
 
 def _key_to_coord(key: str) -> Coord:
@@ -497,6 +583,15 @@ def quilt_from_dict(data: Dict) -> QuiltedChip:
     for key, c in data["modules"].items():
         modules[_key_to_coord(key)] = chip_from_dict(c)
 
+    lattice = lattice_by_name(data["lattice"]).name
+    if not modules:
+        raise ValueError("A quilt needs at least one module; this one has none.")
+    mismatched = [o for o, m in modules.items() if m.lattice.name != lattice]
+    if mismatched:
+        raise ValueError(
+            f"The quilt is on the '{lattice}' lattice, but its modules at "
+            f"{mismatched} are not."
+        )
     quilt = QuiltedChip(modules)
 
     quilt.tag = tag_from_dict(data["tag"])
@@ -576,23 +671,40 @@ def experiment_from_dict(data: Dict) -> Experiment:
     return exp
 
 
-def _load_latest_results(exp: Experiment) -> None:
-    """
-    Fill `exp.results` from the newest results flake the setup references, if it is
-    on disk.
+def latest_results(exp: Experiment) -> Optional[ExperimentResults]:
+    """Load the newest results flake that `exp` references and that is on disk.
 
-    This is the one deliberate break from strict round-tripping: an experiment
-    object holds `results`, but its flake only names the results flakes it produced
-    (a setup is written once, each run writes a new results file). Refs are
-    resolved against the setup flake's own location, so this can only run once
-    `exp.source` is known - i.e. from `import_flake`, not from a bare dict.
+    An experiment flake names every results flake it produced (`results_refs`), each
+    relative to the experiment flake's own location, so this needs `exp.source`.
+
+    Args:
+        exp: An experiment loaded from a flake, so `exp.source` is set.
+
+    Returns:
+        The newest referenced results record on disk, or None if there is none.
     """
     for ref in reversed(exp.results_refs):
         path = resolve_flake_ref(ref, exp.source)
         if path.exists():
-            exp.results = import_flake(path).results
-            return
+            return import_flake(path)
         logger.debug(f"Experiment results flake {path} is not on disk; skipping.")
+    return None
+
+
+def _attach_results(
+    exp: Experiment, path: Union[str, Path]
+) -> Optional[ExperimentResults]:
+    """Record where `exp` was loaded from and fill `exp.results` from its newest results.
+
+    This is the one deliberate break from strict round-tripping: an experiment object
+    holds `results`, but its flake only names the results flakes it produced (a setup
+    is written once, each run writes a new results file).
+    """
+    exp.source = Path(path)
+    record = latest_results(exp)
+    if record is not None:
+        exp.results = record.results
+    return record
 
 
 def results_to_dict(exp: Experiment, path: Optional[Union[str, Path]] = None) -> Dict:
@@ -607,17 +719,29 @@ def results_to_dict(exp: Experiment, path: Optional[Union[str, Path]] = None) ->
             "a saved experiment; call exp.save() first to link them.",
             stacklevel=2,
         )
+    record = exp._results_record()
     return {
         "__qsnow__": "ExperimentResults",
         **_export_stamp(),
         "experiment": flake_ref(exp.source, path) if exp.source is not None else None,
-        "desc": exp.desc,
-        "run_config": exp.config,
-        "results": {
-            _coord_to_key(loc) if isinstance(loc, tuple) else str(loc): r
-            for loc, r in sorted(exp.results.items(), key=lambda r: r[0])
-        },
+        "desc": record.desc,
+        "run_config": record.run_config,
+        "results": {_result_key_to_str(k): r for k, r in record.results.items()},
     }
+
+
+def _result_key_to_str(key: Hashable) -> str:
+    return _coord_to_key(key) if isinstance(key, tuple) else str(key)
+
+
+def _result_key_from_str(key: str) -> Hashable:
+    """A results key as written: a coordinate when it reads as one, else the string."""
+    if "," in key:
+        try:
+            return _key_to_coord(key)
+        except ValueError:
+            pass
+    return key
 
 
 def results_from_dict(data: Dict) -> ExperimentResults:
@@ -625,8 +749,8 @@ def results_from_dict(data: Dict) -> ExperimentResults:
     return ExperimentResults(
         experiment_ref=data["experiment"],
         run_config=data["run_config"],
-        results={_key_to_coord(key): r for key, r in data["results"].items()},
-        desc=data["desc"],
+        results={_result_key_from_str(k): r for k, r in data["results"].items()},
+        desc=data["desc"] or "",
     )
 
 
@@ -642,18 +766,13 @@ def export_results(
     setup export. Auto-organized as `data/experiments/results_<label>_<ts>.flake`.\n
     Prefer `exp.save_results()`, which also records the back-link on the experiment.
     """
-    if path is None:
-        stamp = get_timestamp()
-        path = (
-            _DATA_DIR
-            / _subfolder(exp)
-            / f"results_{label or _label(exp)}_{stamp}.flake"
-        )
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
-        json.dump(results_to_dict(exp, path), f, indent=indent)
-    return path
+    claimed = path is None
+    if claimed:
+        name = f"results_{label or _label(exp)}"
+        path = _claim_stamped_path(_DATA_DIR / _subfolder(exp), name)
+    return _write_flake(
+        Path(path), lambda p: results_to_dict(exp, p), indent, claimed=claimed
+    )
 
 
 # ------------------------------------------------------------------
@@ -693,9 +812,7 @@ def from_dict(data: Dict) -> Any:
             return experiment_from_dict(data)
         case "ExperimentResults":
             return results_from_dict(data)
-        case str() if (
-            kind in _TILE_IMPORTERS or kind is not None and "base_circuit" in data
-        ):
+        case str() if kind in _TILE_IMPORTERS or _is_tile_record(data):
             return tile_from_dict(data)
         case _:
             raise ValueError(
@@ -731,35 +848,80 @@ def export_flake(
     """
     if desc is not None:
         # every serializable kind carries a Tag; desc is object state so it round-trips
-        # TODO - should this overwrite or append desc. circle back once solidified v1 exporter and see what works best
+        # TODO - decide whether `desc` overwrites or appends to an existing description
         obj.tag.desc = desc
-    if path is None:
-        stamp = get_timestamp()
-        path = (
-            _DATA_DIR
-            / _subfolder(obj)
-            / f"{_prefix(obj)}_{label or _label(obj)}_{stamp}.flake"
-        )
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
-        json.dump(to_dict(obj), f, indent=indent)
-    return path
+    claimed = path is None
+    if claimed:
+        name = f"{_prefix(obj)}_{label or _label(obj)}"
+        path = _claim_stamped_path(_DATA_DIR / _subfolder(obj), name)
+    return _write_flake(Path(path), lambda _: to_dict(obj), indent, claimed=claimed)
+
+
+def _read_flake(path: Union[str, Path]) -> Any:
+    """Rebuild the qSNOW object in the flake at `path`.
+
+    Raises:
+        ValueError: If the file is not valid JSON or is not a well-formed flake; the
+            message names the file and, for a missing field, that field.
+    """
+    with open(path) as f:
+        try:
+            data = json.load(f)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"{path} is not a valid flake: {e}") from e
+    try:
+        return from_dict(data)
+    except KeyError as e:
+        raise ValueError(
+            f"{path} is not a valid flake: missing field {e.args[0]!r}."
+        ) from e
+    except (AttributeError, TypeError, ValueError) as e:
+        raise ValueError(f"{path} is not a valid flake: {e}") from e
 
 
 def import_flake(path: Union[str, Path]) -> Any:
-    """Load a .flake file written by `export_flake` and rebuild the qSNOW object."""
-    with open(path) as f:
-        obj = from_dict(json.load(f))
+    """Load a .flake file written by `export_flake` and rebuild the qSNOW object.
+
+    Raises:
+        ValueError: If the file is not a well-formed flake.
+    """
+    obj = _read_flake(path)
     if isinstance(obj, Experiment):
-        obj.source = Path(path)
-        _load_latest_results(obj)
+        _attach_results(obj, path)
     return obj
+
+
+def import_experiment(
+    path: Union[str, Path],
+) -> tuple[Experiment, Optional[ExperimentResults]]:
+    """Load an experiment flake together with the results flake it references.
+
+    Unlike `import_flake`, this also returns the full results record (its run config
+    and stats, not only the per-placement results), read once.
+
+    Args:
+        path: An experiment flake written by `Experiment.save()`.
+
+    Returns:
+        The experiment, with `results` filled in, and the newest results record its
+        flake references, or None if no referenced results flake is on disk.
+
+    Raises:
+        TypeError: If the flake does not hold an experiment.
+        ValueError: If the file is not a well-formed flake.
+    """
+    exp = _read_flake(path)
+    if not isinstance(exp, Experiment):
+        raise TypeError(f"{path} holds a {type(exp).__name__}, not an experiment.")
+    return exp, _attach_results(exp, path)
 
 
 def list_exports(pattern: str = "*", kind: Optional[str] = None) -> List[Path]:
     """
     List exported .flake files under the data root, newest first.
+
+    Newest means latest timestamp in the filename (see `_export_order`), so the order
+    survives copying files, which resets their modification times.
 
     `pattern` glob-matches from the start of the filename (e.g. "chip*", "tile_rsc*d3").
     If nothing matches, it is retried as a substring match (`*<pattern>*`) so
@@ -776,7 +938,7 @@ def list_exports(pattern: str = "*", kind: Optional[str] = None) -> List[Path]:
     matches = _glob(pattern)
     if not matches and not pattern.startswith("*"):
         matches = _glob(f"*{pattern}")
-    return sorted(matches, key=lambda p: p.stat().st_mtime, reverse=True)
+    return sorted(matches, key=_export_order, reverse=True)
 
 
 def summarize_exports(

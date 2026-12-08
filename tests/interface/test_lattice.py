@@ -52,10 +52,6 @@ class TestUnitCells:
     def test_square_spans_one_coordinate_per_cell(self):
         assert SQUARE.span(5, 5) == (5, 5)
 
-    def test_keepout_margin_is_half_a_cell(self):
-        assert CHECKERBOARD.keepout_margin == 1.0
-        assert SQUARE.keepout_margin == 0.5
-
 
 class TestConstruction:
     def test_rejects_nonpositive_pitch(self):

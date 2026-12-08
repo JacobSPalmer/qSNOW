@@ -43,11 +43,6 @@ FORMAT_VERSION_MAJOR = 0
 FORMAT_VERSION_MINOR = 10
 FORMAT_VERSION_PATCH = 0
 
-# NOTE - As a sanity check for future Jacob mostly, I am including patch for future
-# purposes but likely won't need it while doing lots of active development so assume that
-# if patch number is excluded, it's assumed to be 0. (i.e. if you see v0.x that is equivalent
-# to saying v0.x.0)
-
 try:
     _QSNOW_VERSION = metadata.version("qsnow")
 except metadata.PackageNotFoundError:
@@ -86,8 +81,22 @@ def _is_version_part(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+_VERSION_KEYS = ("major", "minor", "patch")
+
+
 def _extract_version(stamp: Dict[str, Any]) -> Version:
-    """Read a `{"major", "minor", "patch"}` stamp; a missing patch means 0."""
+    """Read a `{"major", "minor", "patch"}` stamp; a missing patch means 0.
+
+    Raises:
+        ValueError: If the stamp has a key other than those three, or a part is not
+            a non-negative integer.
+    """
+    unknown = sorted(set(stamp) - set(_VERSION_KEYS), key=str)
+    if unknown:
+        raise ValueError(
+            f"Format version has unrecognized keys {unknown}; expected only "
+            f"{list(_VERSION_KEYS)}. Got {stamp!r}."
+        )
     parts = (stamp.get("major"), stamp.get("minor"), stamp.get("patch", 0))
     if not all(_is_version_part(p) for p in parts):
         raise ValueError(
@@ -117,6 +126,20 @@ def _read_version(data: Dict) -> Version:
     )
 
 
+def _is_chip_record(data: Dict) -> bool:
+    """Whether a flake dict holds a plain `Chip` (a quilt's modules each count)."""
+    return data.get("__qsnow__") == "Chip"
+
+
+def _is_tile_record(data: Dict) -> bool:
+    """Whether a flake dict holds a `LogicalTile` or one of its code subclasses.
+
+    A tile's `__qsnow__` is its subclass name, which may be any registered or
+    unregistered class, so tiles are recognised by the circuit every one carries.
+    """
+    return "base_circuit" in data
+
+
 def _migration(to_version: Version):
     """Decorator registering the step that upgrades a flake to `to_version`."""
 
@@ -128,11 +151,21 @@ def _migration(to_version: Version):
 
 
 def _migrate(data: Dict) -> Dict:
-    """
-    A copy of a persisted dict upgraded to the current format version.
+    """Return a copy of a persisted dict upgraded to the current format version.
 
     Applies, in order, every registered step newer than the flake and no newer than
-    this install. A version bump with no step needs no transform.
+    this install. A bump that leaves old flakes readable registers no step, so the
+    newest step may be older than the current version.
+
+    Args:
+        data: A flake dict as read from disk, at any version up to this install's.
+
+    Returns:
+        The upgraded copy, restamped with the current format version.
+
+    Raises:
+        ValueError: If the flake was written at a newer format than this install
+            reads, or its version stamp is malformed.
     """
     data = copy.deepcopy(data)
     found, current = _read_version(data), _format_version()
@@ -143,11 +176,6 @@ def _migrate(data: Dict) -> Dict:
             f"install's {_version_str(current)} (qsnow {_QSNOW_VERSION}). "
             "Upgrade qsnow to import this file."
         )
-    if len(_MIGRATIONS) > 0 and sorted(_MIGRATIONS)[-1] < current:
-        raise ValueError(
-            f"No migration exists to current version."
-            f"Latest migration is to {_version_str(sorted(_MIGRATIONS)[-1])} but current verison is {_version_str(current)}"
-        )
     for target in sorted(_MIGRATIONS):
         if found < target <= current:
             data = _MIGRATIONS[target](data)
@@ -157,25 +185,12 @@ def _migrate(data: Dict) -> Dict:
 
 # TODO - migrate to add date to each file as a 'created' attr
 
-# NOTE - This migration process is necessary so that when (inevitably) some sort of attribute change takes place the serialize function doesn't shit the bed
-#        Below is a demo patch as if
-#   @_migration((0, 2, 0))
-#   def _demo(data: Dict) -> Dict:
-#       """v0.2.0 changed chip 'noise' values from a bare p float to {'p', 'scale'}."""
-#       if data.get("__qsnow__") == "Chip":
-#           data["noise"] = {k: {"p": p, "scale": 1.0} for k, p in data["noise"].items()}
-#       return data
-
 
 @_migration((0, 2, 0))
 def _v0_1_to_v0_2(data: Dict) -> Dict:
     """v2 records the lattice a chip/tile is laid out on; everything before it was
-    implicitly a checkerboard.
-
-    Tiles are discriminated by 'base_circuit' rather than '__qsnow__' because tile
-    dicts carry arbitrary subclass names there.
-    """
-    if data.get("__qsnow__") == "Chip" or "base_circuit" in data:
+    implicitly a checkerboard."""
+    if _is_chip_record(data) or _is_tile_record(data):
         data.setdefault("lattice", CHECKERBOARD.name)
     return data
 
@@ -189,7 +204,7 @@ def _v0_2_to_v0_3(data: Dict) -> Dict:
     derives couplers from the restored qubit noise when this map is empty - which
     reproduces the pre-v3 rates exactly.
     """
-    if data.get("__qsnow__") == "Chip":
+    if _is_chip_record(data):
         data.setdefault("couplers", {})
     return data
 
@@ -201,7 +216,7 @@ def _v0_3_to_v0_4(data: Dict) -> Dict:
     annotation. Pre-v4 chips wrote `noise_model` and `coupler_model` into metadata;
     both are lifted out here and removed, so a migrated chip carries them once.
     """
-    if data.get("__qsnow__") == "Chip":
+    if _is_chip_record(data):
         metadata = data.get("tag", {}).get("metadata", {})
         noise_model = metadata.pop("noise_model", None)
         coupler_model = metadata.pop("coupler_model", None) or {}
@@ -219,7 +234,7 @@ def _v0_3_to_v0_4(data: Dict) -> Dict:
 def _v0_4_to_v0_5(data: Dict) -> Dict:
     """v5 adds `spec.coupler_model`, the coupler generator record. A v4 chip never had
     one, so the field is absent, which `ChipSpec` reads as "derived from endpoints"."""
-    if data.get("__qsnow__") == "Chip":
+    if _is_chip_record(data):
         data.setdefault("spec", {}).setdefault("coupler_model", None)
     return data
 
@@ -230,7 +245,7 @@ def _v0_5_to_v0_6(data: Dict) -> Dict:
     to match their classes: the coupler record "correlated contour" is `SkewContour`
     applied with a correlation, which now lives in `spec.coupler_correlation`; and
     "uniform random" spelled its bounds `range`, now `bounds`."""
-    if data.get("__qsnow__") == "Chip":
+    if _is_chip_record(data):
         spec = data.setdefault("spec", {})
         spec.setdefault("coupler_correlation", None)
         coupler_model = spec.get("coupler_model")
@@ -257,7 +272,7 @@ def _v0_6_to_v0_7(data: Dict) -> Dict:
     (`NormalContour`/`SkewContour`/`LogSkewContour`). Both the site and the coupler
     record can hold it.
     """
-    if data.get("__qsnow__") == "Chip":
+    if _is_chip_record(data):
         spec = data.get("spec", {})
         for key in ("noise_model", "coupler_model"):
             record = spec.get(key)
@@ -270,20 +285,4 @@ def _v0_7_to_v0_8(data: Dict) -> Dict:
     """v0.8.0 renames `SquarePackingExp` to `ProfilingExp`."""
     if data.get("__qsnow__") == "SquarePackingExp":
         data["__qsnow__"] = "ProfilingExp"
-    return data
-
-@_migration((0, 9, 0))
-def _v0_8_to_v0_9(data: Dict) -> Dict:
-    """v0.9.0 introduces a new version formatting for flake files. Post v0.9, the format version
-     follows the v<MAJOR>.<MINOR>.<PATCH> format.
-     """
-    version = data.get("format_version")
-    if isinstance(version, int):
-        data["format_version"] = _version_dict((0, version, 0))
-    return data
-
-
-@_migration((0, 10, 0))
-def _v0_9_to_v0_10(data: Dict) -> Dict:
-    """v0.10.0 adds the `QuiltedChip` export; every existing kind is unchanged."""
     return data

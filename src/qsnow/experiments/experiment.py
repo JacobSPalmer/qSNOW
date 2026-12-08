@@ -1,11 +1,15 @@
+from __future__ import annotations
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import TYPE_CHECKING, Dict, List, Optional, Union
 
 from qsnow.experiments.progress import PhasedProgress
 from qsnow.interface.models import Tag
-from qsnow.visualize.visualize import VisualizationStyle
+
+if TYPE_CHECKING:
+    from qsnow.visualize.visualize import VisualizationStyle
 
 
 class Experiment:
@@ -63,7 +67,6 @@ class Experiment:
                 with prog.phase("Sampling circuits", total=shots) as ph:
                     ...  # ph.advance(n) from a callback
         """
-        # TODO (qol - small) - there should be some optional method that allows for inidivdual exps to add a customized progress title (like Profiling(chip=quilt, tile(d=3, task=mem_z)) yada yada).
         progress_title = title or self._default_progress_title()
         return PhasedProgress(
             f"Exp: {progress_title}", phases=phases, **kwargs
@@ -80,8 +83,8 @@ class Experiment:
         raise NotImplementedError(f"{type(self).__name__} does not implement run().")
 
     def _results_record(
-        self, results: Optional["ResultsLike"] = None
-    ) -> "ExperimentResults":
+        self, results: Optional[ResultsLike] = None
+    ) -> ExperimentResults:
         """
         `results` as an `ExperimentResults` record, whichever form it arrived in: a
         record already (returned as is), the bare dict `run()` returns, or (None)
@@ -145,12 +148,20 @@ class Experiment:
 
     def show(
         self,
-        results: Optional["ResultsLike"] = None,
+        results: Optional[ResultsLike] = None,
         *,
         extra_styles: Optional[Mapping[str, VisualizationStyle]] = None,
     ):
-        """Display an interactive visualization of a run's results. This must be called from the experiment
-        in order to expose the underlying chip noise model to the visualization module.
+        """Display an interactive visualization of a run's results.
+
+        This must be called from the experiment in order to expose the underlying
+        chip noise model to the visualization module.
+
+        Args:
+            results: A persisted `ExperimentResults` record or the dict `run()`
+                returns. Defaults to the experiment's own latest results.
+            extra_styles: Views (name -> `VisualizationStyle`) added to those the
+                subclass bundles by default.
         """
         raise NotImplementedError(f"{type(self).__name__} does not implement show().")
 
@@ -158,14 +169,43 @@ class Experiment:
         return type(self).__name__
 
 
+def _ordered_results(results: Dict) -> Dict:
+    """Return `results` in canonical order: grouped by key type, sorted within each.
+
+    Placements finish in whatever order the sampler returns them, so every record is
+    held in this order instead; a live record and its reloaded copy then iterate
+    alike. Keys of one type that do not compare with each other are ordered by
+    `repr`.
+
+    Returns:
+        `results` itself when it is already in canonical order, otherwise a reordered
+        copy.
+    """
+    items = list(results.items())
+    try:
+        ordered = sorted(items, key=lambda kv: (type(kv[0]).__name__, kv[0]))
+    except TypeError:
+        ordered = sorted(items, key=lambda kv: (type(kv[0]).__name__, repr(kv[0])))
+    if [k for k, _ in ordered] == [k for k, _ in items]:
+        return results
+    return dict(ordered)
+
+
 @dataclass(frozen=True)
 class ExperimentResults:
-    """A persisted experiment run: the results plus the setup/experiment that produced them."""
+    """A persisted experiment run: its results and the experiment that produced them.
+
+    `results` is held in canonical order (see `_ordered_results`) however the record
+    was built.
+    """
 
     experiment_ref: Optional[str]
     run_config: Dict
     results: Dict
     desc: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "results", _ordered_results(self.results))
 
 
 # What a display surface accepts as "the results": the persisted record, or the

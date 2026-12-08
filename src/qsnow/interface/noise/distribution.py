@@ -309,6 +309,15 @@ class GaussianFieldDistribution(NoiseDistribution):
     def _to_rates(self, values: np.ndarray) -> np.ndarray:
         """Gaussian numbers -> error rates with the requested marginal, order preserved."""
 
+    def _latent_to_rates(self, latent: np.ndarray) -> np.ndarray:
+        """A standardised latent (mean 0, unit variance) -> error rates.
+
+        A reshape that reads only the order of its input takes the latent as it is.
+        One that also reads its location or scale overrides this to put the latent on
+        the scale of its own field first.
+        """
+        return self._to_rates(latent)
+
     def sites(self, chip: Chip) -> Dict[Coord, NoiseProfile]:
         field_ = self._gaussian_field(chip)
         return profiles(
@@ -334,7 +343,7 @@ class GaussianFieldDistribution(NoiseDistribution):
         field_ = self._gaussian_field(chip)
         own_latent = [mean(field_[e] for e in c.ends) for c in couplers]
         latent = blend_latents(site_latent, own_latent, correlation)
-        return profiles([c.ends for c in couplers], self._to_rates(latent))
+        return profiles([c.ends for c in couplers], self._latent_to_rates(latent))
 
 
 @dataclass(repr=False)
@@ -469,6 +478,10 @@ class NormalContour(ContourDistribution):
 
     def _to_rates(self, values: np.ndarray) -> np.ndarray:
         return scale_gaussian_contour(values, self.deviation)
+
+    def _latent_to_rates(self, latent: np.ndarray) -> np.ndarray:
+        # The contour reshape centres on its input's own mean.
+        return self._to_rates(self.mean + self.deviation * np.asarray(latent))
 
 
 @register_distribution

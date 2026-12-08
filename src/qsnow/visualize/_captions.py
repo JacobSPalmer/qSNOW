@@ -43,3 +43,27 @@ def chip_suptitle(
     return "\n".join(
         line for line in (headline, noise_caption(chip, shots), add_title) if line
     )
+
+
+def figure_title(
+    headline: str, chip: Chip, shots: Optional[int], add_title: str, *, title: bool
+) -> str:
+    """Return the title text a figure function draws.
+
+    A paper figure (`title=False`) has its chip caption set in the surrounding text,
+    but a note the caller passes as `add_title` still shows on its own.
+
+    Args:
+        headline: The figure's subject line.
+        chip: The chip whose noise model the caption describes.
+        shots: Shots per placement, or None for a chip-only figure.
+        add_title: The caller's note; empty for none.
+        title: Whether to draw the full chip caption.
+
+    Returns:
+        The caption with `add_title` appended, or `add_title` alone when `title` is
+        off. Empty when there is nothing to draw.
+    """
+    if title:
+        return chip_suptitle(headline, chip, shots, add_title)
+    return add_title

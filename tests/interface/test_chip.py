@@ -1,10 +1,11 @@
 from dataclasses import replace
-from statistics import mean
+from statistics import mean, stdev
 
 import pytest
 from scipy import stats
 
-from qsnow.interface.chip import Chip, LogicalTile
+from qsnow.interface.chip import Chip, LogicalTile, fabricate_chips, noise_stats_frame
+from qsnow.interface.codes.rsc import SCTile
 from qsnow.interface.lattice import SQUARE
 from qsnow.interface.models import NoiseProfile, Status
 from qsnow.interface.noise import RandomGaussian, SkewContour, p_bounds
@@ -306,27 +307,48 @@ class TestChipTilePlacement:
         logical_tile.shift_by(-5, -1)
         assert chip.tiles[0].origin == (0, 0)
 
-    def test_abutting_placement_is_order_dependent(
+    @pytest.mark.parametrize(
+        "first, second",
+        [((0, 0), (8, 0)), ((8, 0), (0, 0)), ((0, 0), (0, 8)), ((0, 8), (0, 0))],
+    )
+    def test_abutting_tiles_place_in_either_order(
+        self, lg_chip: Chip, logical_tile: LogicalTile, first, second
+    ):
+        """A footprint includes its tile's buffer, so abutting footprints don't clash."""
+        assert lg_chip.add_tile(logical_tile.copy(), first)
+        assert lg_chip.add_tile(logical_tile.copy(), second)
+
+    def test_placement_validity_does_not_depend_on_order(
         self, lg_chip: Chip, logical_tile: LogicalTile
     ):
-        """Characterization, NOT desired behavior.
+        """Whether two tiles fit together is a property of the pair, not of the order
+        they were placed in, so a multi-tile chip can be rebuilt in any order."""
+        here = (6, 6)
+        others = [
+            loc
+            for loc in lg_chip.lattice.positions(lg_chip.length, lg_chip.height)
+            if lg_chip.is_valid_tile_placement(logical_tile, loc)
+        ]
 
-        A tile's keep-out region extends one coordinate past its footprint on the
-        +x/+y sides only. Two tiles that abut at x=8 therefore place fine in
-        left-to-right order, but the same pair is rejected right-to-left because
-        the second tile's keep-out reaches into the first tile's qubits.
-        Pinned so the footprint refactor is provably inert; the asymmetry itself
-        is a known wart tracked separately.
-        """
-        left, right = logical_tile.copy(), logical_tile.copy()
+        for there in others:
+            lg_chip.clear_tiles()
+            lg_chip.add_tile(logical_tile.copy(), here)
+            forward = lg_chip.is_valid_tile_placement(logical_tile, there)
+            lg_chip.clear_tiles()
+            lg_chip.add_tile(logical_tile.copy(), there)
+            backward = lg_chip.is_valid_tile_placement(logical_tile, here)
 
-        assert lg_chip.add_tile(right, (8, 0))
-        with pytest.warns(UserWarning):
-            assert lg_chip.add_tile(left, (0, 0)) is False
+            assert forward == backward, there
 
-        fresh = Chip(10, 10)
-        assert fresh.add_tile(logical_tile.copy(), (0, 0))
-        assert fresh.add_tile(logical_tile.copy(), (8, 0))
+    def test_shift_into_an_abutting_tile_is_rejected(
+        self, lg_chip: Chip, logical_tile: LogicalTile
+    ):
+        mover = logical_tile.copy()
+        lg_chip.add_tile(mover, (0, 0))
+        lg_chip.add_tile(logical_tile.copy(), (8, 0))
+
+        with pytest.raises(ValueError):
+            mover.shift_by(1, 1)
 
     def test_removing_tiles_from_chip(self, lg_chip: Chip, logical_tile: LogicalTile):
         tile1, tile2, tile3 = (logical_tile.copy() for i in range(3))
@@ -672,3 +694,166 @@ class TestChipCut:
     ):
         with pytest.raises(ValueError, match="Cannot cut"):
             landscape.cut(start, length, height)
+
+
+class TestChipDivide:
+    @pytest.fixture
+    def landscape(self) -> Chip:
+        c = Chip(10, 6)
+        c.tag.name = "CHIP_0"
+        c.generate_noise(RandomGaussian(0.01, 0.002, seed=1))
+        c.generate_coupler_noise(RandomGaussian(0.02, 0.004, seed=2), correlation=0.0)
+        return c
+
+    def test_cuts_as_many_whole_regions_as_fit(self, landscape: Chip):
+        assert len(landscape.divide(5, 3)) == 4
+        assert len(landscape.divide(3, 3)) == 6
+
+    def test_each_piece_is_the_cut_at_its_origin(self, landscape: Chip):
+        pieces = landscape.divide(5, 3)
+        origins = [(0, 0), (10, 0), (0, 6), (10, 6)]
+
+        for piece, origin in zip(pieces, origins):
+            cut = landscape.cut(origin, 5, 3)
+            assert piece.unit_dims == (5, 3)
+            assert {c: n.p for c, n in piece.noise_map.items()} == {
+                c: n.p for c, n in cut.noise_map.items()
+            }
+
+    def test_pieces_are_named_after_the_parent_row_by_row(self, landscape: Chip):
+        names = [p.tag.name for p in landscape.divide(5, 3)]
+
+        assert names == ["CHIP_0_0", "CHIP_0_1", "CHIP_0_2", "CHIP_0_3"]
+
+    def test_an_unnamed_parent_gives_unnamed_pieces(self):
+        assert all(not p.tag.name for p in Chip(4, 4).divide(2, 2))
+
+    def test_a_start_offset_shrinks_the_grid_of_pieces(self, landscape: Chip):
+        assert len(landscape.divide(5, 3, start=(2, 0))) == 2
+
+    def test_works_on_the_square_lattice(self):
+        assert len(Chip(4, 4, lattice=SQUARE).divide(2, 2)) == 4
+
+    @pytest.mark.parametrize("length, height", [(0, 2), (2, -1)])
+    def test_rejects_a_piece_with_no_area(self, landscape: Chip, length, height):
+        with pytest.raises(ValueError, match="at least 1x1"):
+            landscape.divide(length, height)
+
+    def test_rejects_a_piece_larger_than_the_chip(self, landscape: Chip):
+        with pytest.raises(ValueError, match="No whole 11x3 piece"):
+            landscape.divide(11, 3)
+
+
+class TestChipTransposed:
+    @pytest.fixture
+    def landscape(self) -> Chip:
+        c = Chip(4, 3)
+        c.generate_noise(RandomGaussian(0.01, 0.002, seed=1))
+        c.generate_coupler_noise(RandomGaussian(0.02, 0.004, seed=2), correlation=0.0)
+        return c
+
+    def test_swaps_the_dimensions(self, landscape: Chip):
+        assert landscape.transposed().unit_dims == (3, 4)
+
+    def test_rates_move_with_their_sites(self, landscape: Chip):
+        out = landscape.transposed()
+        assert all(
+            out.loc((y, x)).noise.p == n.p for (x, y), n in landscape.noise_map.items()
+        )
+        assert all(
+            out.coupler((a[1], a[0]), (b[1], b[0])).noise.p == n.p
+            for (a, b), n in landscape.coupler_map.items()
+        )
+
+    def test_twice_is_the_original(self, landscape: Chip):
+        twice = landscape.transposed().transposed()
+        assert {c: n.p for c, n in twice.noise_map.items()} == {
+            c: n.p for c, n in landscape.noise_map.items()
+        }
+
+    def test_tiles_are_not_carried(self):
+        chip = Chip(4, 5)
+        assert chip.add_tile(SCTile(3), (0, 0))
+        assert chip.transposed().tiles == []
+
+
+class TestFabricateChips:
+    def _fab(self, **kwargs):
+        args = dict(count=3, seed=7)
+        args.update(kwargs)
+        return fabricate_chips(
+            4, 3, RandomGaussian(0.01, 0.002), RandomGaussian(0.02, 0.004), **args
+        )
+
+    def test_count_chips_of_the_requested_size(self):
+        chips = self._fab()
+
+        assert len(chips) == 3
+        assert all(c.unit_dims == (4, 3) for c in chips)
+
+    def test_the_same_seed_fabricates_the_same_pool(self):
+        first, second = self._fab(), self._fab()
+
+        for a, b in zip(first, second):
+            assert {k: n.p for k, n in a.noise_map.items()} == {
+                k: n.p for k, n in b.noise_map.items()
+            }
+            assert {k: n.p for k, n in a.coupler_map.items()} == {
+                k: n.p for k, n in b.coupler_map.items()
+            }
+
+    def test_chips_in_a_pool_differ(self):
+        a, b, _ = self._fab()
+
+        assert [n.p for n in a.noise_map.values()] != [
+            n.p for n in b.noise_map.values()
+        ]
+
+    def test_couplers_carry_their_own_landscape(self):
+        assert all(c.has_independent_couplers for c in self._fab())
+
+    def test_chips_are_named_by_serial(self):
+        assert [c.tag.name for c in self._fab(name="NH")] == ["NH_0", "NH_1", "NH_2"]
+
+    def test_coupler_correlation_is_recorded(self):
+        assert self._fab(coupler_correlation=0.2)[0].spec.coupler_correlation == 0.2
+
+    def test_without_a_coupler_distribution_couplers_follow_their_endpoints(self):
+        chips = fabricate_chips(4, 3, RandomGaussian(0.01, 0.002), count=2, seed=7)
+        assert not any(c.has_independent_couplers for c in chips)
+        assert [n.p for n in chips[0].noise_map.values()] == [
+            n.p for n in self._fab()[0].noise_map.values()
+        ]
+
+
+class TestNoiseStats:
+    def test_mean_median_and_spread_of_qubit_and_coupler_rates(self):
+        c = Chip(2, 2, lattice=SQUARE)
+        c.set_noise_map({k: p for k, p in zip(c.grid, [0.01, 0.02, 0.03, 0.06])})
+
+        stats = c.noise_stats()
+
+        assert set(stats) == {"qubit", "coupler"}
+        assert stats["qubit"]["mean"] == pytest.approx(0.03)
+        assert stats["qubit"]["median"] == pytest.approx(0.025)
+        assert stats["qubit"]["std"] == pytest.approx(
+            stdev([0.01, 0.02, 0.03, 0.06]) * (3 / 4) ** 0.5
+        )
+        assert stats["coupler"]["mean"] == pytest.approx(
+            mean(n.p for n in c.coupler_map.values())
+        )
+
+
+class TestNoiseStatsFrame:
+    def test_one_row_per_chip_named_by_tag(self):
+        chips = [Chip(2, 2), Chip(2, 2)]
+        chips[0].tag.name = "a"
+        chips[0].generate_uniform_noise(0.01)
+        chips[1].generate_uniform_noise(0.02)
+
+        frame = noise_stats_frame(chips)
+
+        assert frame["name"].iloc[0] == "a"
+        assert frame["name"].isna().iloc[1]
+        assert list(frame["qubit_mean"]) == pytest.approx([0.01, 0.02])
+        assert {"coupler_median", "qubit_std"} <= set(frame.columns)

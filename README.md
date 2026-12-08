@@ -47,8 +47,10 @@ The package is intended for wider distribution at some point, but can be install
 ```bash
 conda create --name qSNOW python=3.14
 conda activate qSNOW
-pip install -e .
+pip install -e ".[notebook]"
 ```
+
+The `notebook` extra adds what Jupyter use needs: plotly's notebook renderer (`nbformat`), static image export (`kaleido`), a kernel, and the `ipywidgets` explorers in `qsnow.visualize.widgets`. Leave it off (`pip install -e .`) for scripts and batch runs.
 
 This installs the current build as a local package such that it can be used as would any other PyPi package:
 

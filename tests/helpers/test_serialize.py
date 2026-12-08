@@ -1,9 +1,12 @@
+import json
+import os
 from pathlib import Path
 from statistics import mean
 
 import pytest
 
-from qsnow.experiments.experiment import ExperimentResults
+from qsnow.experiments.experiment import Experiment, ExperimentResults
+from qsnow.helpers import serialize
 from qsnow.helpers.serialize import (
     export_flake,
     from_dict,
@@ -719,6 +722,23 @@ class TestFormatVersioning:
         assert {c.noise.p for c in quilt.seam_couplers} == {0.02, 0.05}
         assert [t.origin for t in quilt.tiles] == [(8, 0)]
 
+    def test_v0_10_0_tile_golden_file_imports(self):
+        tile = import_flake(self.FIXTURES / "tile_v0.10.0.flake")
+
+        assert isinstance(tile, SCTile)
+        assert tile.spec.distance == 3
+        assert tile.tag.desc == "golden fixture for format v0.10.0"
+
+    def test_v0_10_0_profiling_experiment_golden_file_imports(self):
+        from qsnow.experiments.profiling.game import ProfilingExp
+
+        exp = import_flake(self.FIXTURES / "experiment_v0.10.0.flake")
+
+        assert isinstance(exp, ProfilingExp)
+        assert exp.profile == [(0, 0), (0, 2), (1, 1), (2, 0), (2, 2)]
+        assert exp.chip.spec.noise_model == NormalContour(0.01, 0.003, seed=3)
+        assert exp.config == {"shots": 1000}
+
     def test_v0_9_0_experiment_results_golden_file_imports(self):
         record = import_flake(self.FIXTURES / "experimentresults_v0.9.0.flake")
 
@@ -938,3 +958,143 @@ class TestCouplerFormatVersioning:
         chip = import_flake(self.FIXTURES / "chip_v1.flake")
 
         assert len(chip.couplers) == 81
+
+
+class TestExportTimestamps:
+    """Auto-named exports never overwrite each other, and sort in the order written."""
+
+    STAMP = "2026-01-01_00-00-00"
+
+    @pytest.fixture
+    def frozen_clock(self, monkeypatch):
+        monkeypatch.setattr(serialize, "get_timestamp", lambda *_: self.STAMP)
+
+    def test_same_second_exports_both_survive(self, data_dir, chip, frozen_clock):
+        chip.generate_noise(Uniform(0.01))
+        first = export_flake(chip)
+        chip.generate_noise(Uniform(0.02))
+        second = export_flake(chip)
+
+        assert first != second
+        assert second.name == f"chip_5x5_{self.STAMP}_1.flake"
+        assert {q.noise.p for q in import_flake(first).grid.values()} == {0.01}
+        assert {q.noise.p for q in import_flake(second).grid.values()} == {0.02}
+
+    def test_same_second_results_exports_both_survive(self, data_dir, frozen_clock):
+        exp = Experiment()
+        exp.save()
+        exp.results = {(0, 0): {"ler": 0.1}}
+        first = exp.save_results()
+        exp.results = {(0, 0): {"ler": 0.2}}
+        second = exp.save_results()
+
+        assert import_flake(first).results == {(0, 0): {"ler": 0.1}}
+        assert import_flake(second).results == {(0, 0): {"ler": 0.2}}
+
+    def test_old_and_counter_stamps_sort_in_the_order_written(self, data_dir):
+        folder = data_dir / "chips"
+        folder.mkdir(parents=True)
+        written = [
+            "chip_a_2026-01-01_00-00-00.flake",
+            "chip_a_2026-01-01_00-00-00_1.flake",
+            "chip_a_2026-01-01_00-00-00_2.flake",
+            "chip_a_2026-01-01_00-00-00_10.flake",
+            "chip_a_2026-01-01_00-00-01.flake",
+        ]
+        for age, name in enumerate(reversed(written)):
+            (folder / name).write_text("{}")
+            # modification times run opposite to the stamps, so only names decide
+            os.utime(folder / name, (age, age))
+
+        assert [p.name for p in list_exports("chip_a")] == written[::-1]
+
+    def test_import_latest_takes_the_last_export_of_the_second(
+        self, data_dir, chip, frozen_clock
+    ):
+        export_flake(chip, label="run")
+        chip.generate_noise(Uniform(0.03))
+        export_flake(chip, label="run")
+
+        restored = import_latest("chip_run", silent=True)
+
+        assert {q.noise.p for q in restored.grid.values()} == {0.03}
+
+    def test_sweep_loader_reads_counter_stamps(
+        self, data_dir, save_sweep, frozen_clock
+    ):
+        from qsnow.experiments.profiling.runs import load_profile_runs
+
+        save_sweep(3, [0.001, 0.002, 0.003, 0.004])
+        save_sweep(3, [0.01, 0.02, 0.03, 0.04])
+
+        run = load_profile_runs([3], data_dir)[3]
+
+        assert run.experiment.source.name.endswith(f"{self.STAMP}_1.flake")
+        assert sorted(run.lers) == [0.01, 0.02, 0.03, 0.04]
+
+
+class TestResultsRecord:
+    """A live results record and the one reloaded from its flake are the same record."""
+
+    def test_live_and_reloaded_records_match_with_mixed_keys(self, data_dir):
+        exp = Experiment()
+        exp.results = {
+            (2, 0): {"ler": 0.3},
+            "summary": {"ler": 0.2},
+            (0, 0): {"ler": 0.1},
+            "notes": {"ler": 0.0},
+        }
+        exp.save()
+        path = exp.save_results()
+
+        live, reloaded = exp._results_record(), import_flake(path)
+
+        assert reloaded == live
+        assert list(reloaded.results) == list(live.results)
+
+    def test_records_order_mixed_key_types_without_raising(self):
+        record = ExperimentResults(
+            experiment_ref=None,
+            run_config={},
+            results={"b": 1, (1, 0): 2, "a": 3, (0, 0): 4},
+        )
+
+        assert list(record.results) == ["a", "b", (0, 0), (1, 0)]
+
+
+class TestMalformedFlakes:
+    """A corrupt flake fails with a ValueError naming the file and what is wrong."""
+
+    @staticmethod
+    def _write(tmp_path, data):
+        path = tmp_path / "broken.flake"
+        path.write_text(json.dumps(data))
+        return path
+
+    def test_missing_field_names_the_file_and_the_field(self, tmp_path, chip):
+        data = to_dict(chip)
+        del data["length"]
+
+        with pytest.raises(ValueError, match=r"broken\.flake.*'length'"):
+            import_flake(self._write(tmp_path, data))
+
+    def test_wrongly_typed_field_names_the_file(self, tmp_path, chip):
+        data = to_dict(chip)
+        data["noise"] = []
+
+        with pytest.raises(ValueError, match=r"broken\.flake"):
+            import_flake(self._write(tmp_path, data))
+
+    def test_invalid_json_names_the_file(self, tmp_path):
+        path = tmp_path / "broken.flake"
+        path.write_text('{"__qsnow__": "Chip",')
+
+        with pytest.raises(ValueError, match=r"broken\.flake"):
+            import_flake(path)
+
+    def test_quilt_lattice_must_match_its_modules(self, quilt):
+        data = to_dict(quilt)
+        data["lattice"] = SQUARE.name
+
+        with pytest.raises(ValueError, match="lattice"):
+            from_dict(data)
