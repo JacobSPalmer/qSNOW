@@ -33,21 +33,10 @@ logger = logging.getLogger(__name__)
 PathLike = Union[str, Path]
 
 
-def _find_repo_root() -> Path:
-    """Locate the repository root so `data/` is stable regardless of the caller's cwd."""
-    for parent in [Path.cwd(), *Path.cwd().parents]:
-        if (parent / ".git").exists() or (parent / "pyproject.toml").exists():
-            return parent
-    # cwd is outside the repo; fall back to the source layout (src/qsnow/helpers -> root)
-    return Path(__file__).resolve().parents[3]
-
-
-# TODO - consider moving this to platform specific cache location
-# TODO - move the default to be a part of the package-wide configuration file when refactoring for package distribution
-# Default export root: `data/` at the repo root. Override with set_data_dir()
-# for tests, notebooks, or an absolute location.
-_DEFAULT_DATA_DIR = _find_repo_root() / "data"
-_DATA_DIR = _DEFAULT_DATA_DIR
+_DATA_DIR_ENV = "QSNOW_DATA_DIR"
+_DEFAULT_FOLDER = "qsnow_data"
+# Set by `set_data_dir`; None means the default, resolved on each use.
+_DATA_DIR: Optional[Path] = None
 
 _TIMESTAMP_FORMAT = "%Y-%m-%d_%H-%M-%S"
 # `_<timestamp>` and an optional same-second counter, at the end of a filename stem.
@@ -57,19 +46,27 @@ _STAMP_SUFFIX = re.compile(
 
 
 def set_data_dir(path: Optional[PathLike] = None) -> None:
-    """Change the root folder used for automatic export paths.
+    """Set the root folder for automatic export paths for the rest of the session.
 
     Args:
-        path: The new root; None restores the default (`data/` at the repo root).
+        path: The new root; None goes back to the default described in `get_data_dir`.
     """
     global _DATA_DIR
-    _DATA_DIR = Path(path) if path is not None else _DEFAULT_DATA_DIR
-    logger.info(f"Data directory set to {_DATA_DIR}.")
+    _DATA_DIR = Path(path) if path is not None else None
+    logger.info(f"Data directory set to {get_data_dir()}.")
 
 
 def get_data_dir() -> Path:
-    """The current root folder used for automatic export paths."""
-    return _DATA_DIR
+    """The root folder for automatic export paths.
+
+    The first that applies: the folder given to `set_data_dir`, the `QSNOW_DATA_DIR`
+    environment variable, or `qsnow_data/` in the current working directory. The
+    default is resolved on every call, so it follows the working directory.
+    """
+    if _DATA_DIR is not None:
+        return _DATA_DIR
+    configured = os.environ.get(_DATA_DIR_ENV)
+    return Path(configured) if configured else Path.cwd() / _DEFAULT_FOLDER
 
 
 @contextmanager
@@ -85,7 +82,7 @@ def using_data_dir(directory: Optional[PathLike]) -> Iterator[None]:
     if directory is None:
         yield
         return
-    previous = get_data_dir()
+    previous = _DATA_DIR
     set_data_dir(directory)
     try:
         yield
@@ -109,6 +106,8 @@ def claim_stamped_path(folder: Path, name: str, suffix: str = ".flake") -> Path:
         name: The filename before the timestamp.
         suffix: The file extension, dot included.
     """
+    if not folder.exists():
+        logger.info(f"Creating export folder {folder.resolve()}.")
     folder.mkdir(parents=True, exist_ok=True)
     stamp = get_timestamp()
     n = 0

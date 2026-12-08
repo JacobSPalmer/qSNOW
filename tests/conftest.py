@@ -6,6 +6,12 @@ from qsnow.interface.codes.rsc import SCTile
 from qsnow.interface.lattice import SQUARE
 
 
+@pytest.fixture(autouse=True)
+def _default_data_root(tmp_path, monkeypatch):
+    """Send default-located exports to a temporary folder, never into the repo."""
+    monkeypatch.setenv("QSNOW_DATA_DIR", str(tmp_path / "qsnow_data"))
+
+
 @pytest.fixture
 def chip() -> Chip:
     return Chip(5, 5)

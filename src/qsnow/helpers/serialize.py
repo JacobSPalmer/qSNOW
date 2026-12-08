@@ -10,13 +10,16 @@ without depending on qSNOW itself.
 
     from qsnow.helpers.serialize import export_flake, import_flake, import_latest
 
-    export_flake(chip)                # -> data/chips/chip_5x5_<timestamp>.flake
-    export_flake(quilt)               # -> data/chips/quilt_10x5_<timestamp>.flake
-    export_flake(tile)                # -> data/tiles/tile_rsc_memory_z_d3_<timestamp>.flake
-    export_flake(exp, label="exp1")   # -> data/experiments/experiment_exp1_<timestamp>.flake
+    export_flake(chip)                # -> qsnow_data/chips/chip_5x5_<timestamp>.flake
+    export_flake(quilt)               # -> qsnow_data/chips/quilt_10x5_<timestamp>.flake
+    export_flake(tile)                # -> qsnow_data/tiles/tile_rsc_memory_z_d3_<timestamp>.flake
+    export_flake(exp, label="exp1")   # -> qsnow_data/experiments/experiment_exp1_<timestamp>.flake
     chip = import_latest("chip")      # newest matching export
-    chip = import_flake("data/chips/chip_5x5_2026-07-10_12-00-00.flake")
+    chip = import_flake("qsnow_data/chips/chip_5x5_2026-07-10_12-00-00.flake")
     export_flake(chip, "somewhere/else.flake")  # explicit path, no default naming
+
+Auto-named exports go under the data root, `qsnow_data/` in the working directory
+unless `QSNOW_DATA_DIR` or `set_data_dir` names another (see `get_data_dir`).
 
 Exports made within the same second are kept apart by a counter after the timestamp
 (`..._12-00-00_1.flake`), so an auto-named export never overwrites another.
@@ -621,9 +624,9 @@ def export_results(
     label: Optional[str] = None,
     indent: Optional[int] = 2,
 ) -> Path:
-    """
-    Write an experiment's `results` to their own flake file, separate from the
-    setup export. Auto-organized as `data/experiments/results_<label>_<ts>.flake`.\n
+    """Write an experiment's `results` to their own flake, separate from the setup export.
+
+    With no `path`, the file goes to `<data root>/experiments/results_<label>_<ts>.flake`.
     Prefer `exp.save_results()`, which also records the back-link on the experiment.
     """
     name = f"results_{label or _kind(exp).label(exp)}"
@@ -730,7 +733,7 @@ def export_flake(
     The function returns the written path.
 
     With no `path`, the file is auto-organized under the data root as
-    `data/<kind>/<obj name>_<label>_<timestamp>.flake`, where:
+    `<data root>/<kind>/<obj name>_<label>_<timestamp>.flake`, where:
      - `<kind>` is the general plural categorization of the object (e.g., chips/tiles/experiments, etc.),
      - `<obj name>`is always the object type (e.g., chip/tile/experiment)
      - `<label>` defaults to a descriptor derived from the object (e.g. `chip_5x5_...`, `tile_rsc_memory_z_d3_...`).
