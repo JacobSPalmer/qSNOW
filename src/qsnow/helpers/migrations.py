@@ -34,19 +34,21 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Callable
-from importlib import metadata
 from typing import Any, Dict
 
+from qsnow._version import __version__ as _QSNOW_VERSION
 from qsnow.interface.lattice import CHECKERBOARD
+
+__all__ = [
+    "FORMAT_VERSION_MAJOR",
+    "FORMAT_VERSION_MINOR",
+    "FORMAT_VERSION_PATCH",
+    "Version",
+]
 
 FORMAT_VERSION_MAJOR = 0
 FORMAT_VERSION_MINOR = 10
 FORMAT_VERSION_PATCH = 0
-
-try:
-    _QSNOW_VERSION = metadata.version("qsnow")
-except metadata.PackageNotFoundError:
-    _QSNOW_VERSION = "unknown"
 
 Version = tuple[int, int, int]
 _VERSION_KEYS = ("major", "minor", "patch")

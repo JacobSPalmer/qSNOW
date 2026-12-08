@@ -20,6 +20,13 @@ import sinter
 
 from qsnow.experiments.progress import PhasedProgress
 
+__all__ = [
+    "DEFAULT_SAMPLING_BATCH_SIZE",
+    "DEFAULT_TOPUP_SHOT_MULTIPLIER",
+    "ErrorFloorSampler",
+    "SamplingRun",
+]
+
 logger = logging.getLogger(__name__)
 
 # Default number of tasks handed to a single `sinter.collect` call. Sinter recomputes an O(n) status update

@@ -10,6 +10,10 @@ from ..presets import si1000
 from ..rules import InjectionRule, Ruleset
 from ..tile import LogicalTile
 
+__all__ = [
+    "SCTile",
+]
+
 
 class SCTile(LogicalTile):
     def __init__(

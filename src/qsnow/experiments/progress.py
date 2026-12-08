@@ -8,6 +8,11 @@ from typing import Any, Optional, TypeVar
 
 from tqdm.auto import tqdm
 
+__all__ = [
+    "Phase",
+    "PhasedProgress",
+]
+
 T = TypeVar("T")
 
 # tqdm's default bar layout, minus the ``<{remaining}`` ETA estimate. Used for a

@@ -15,6 +15,14 @@ import numpy as np
 if TYPE_CHECKING:
     from qsnow.interface.chip import Chip
 
+__all__ = [
+    "chip_headline",
+    "chip_suptitle",
+    "figure_title",
+    "noise_caption",
+    "noise_model_name",
+]
+
 
 def noise_model_name(chip: Chip, default: Optional[str] = None) -> Optional[str]:
     """The name of the noise model `chip` records, or `default` when it records none."""

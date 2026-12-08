@@ -9,6 +9,10 @@ from shapely.strtree import STRtree
 from .lattice import CHECKERBOARD, Lattice
 from .models import Coord, Qubit, Tag
 
+__all__ = [
+    "Grid",
+]
+
 
 class Grid:
     """

@@ -42,6 +42,13 @@ from .tile import LogicalTile
 if TYPE_CHECKING:
     from qsnow.visualize import VisualizationStyle
 
+__all__ = [
+    "Chip",
+    "PlacementRejection",
+    "fabricate_chips",
+    "noise_stats_frame",
+]
+
 # How a coupler's rate is combined from its two endpoints. Shared by
 # `derive_coupler_noise` and `has_independent_couplers` so the two can never disagree
 # about what "still derived" means.

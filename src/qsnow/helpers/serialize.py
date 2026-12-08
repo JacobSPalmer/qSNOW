@@ -57,8 +57,8 @@ from qsnow.helpers.paths import (
     flake_ref,
     get_data_dir,
     resolve_flake_ref,
+    set_data_dir,
 )
-from qsnow.helpers.paths import set_data_dir as set_data_dir
 from qsnow.interface.chip import Chip, LogicalTile
 from qsnow.interface.codes.rsc import SCTile
 from qsnow.interface.lattice import lattice_by_name
@@ -70,6 +70,42 @@ from qsnow.interface.rules import (
     InjectionRule,
     Ruleset,
 )
+
+__all__ = [
+    "chip_from_dict",
+    "chip_spec_from_dict",
+    "chip_spec_to_dict",
+    "chip_to_dict",
+    "experiment_from_dict",
+    "experiment_to_dict",
+    "export_flake",
+    "export_results",
+    "from_dict",
+    "get_data_dir",
+    "import_experiment",
+    "import_flake",
+    "import_latest",
+    "latest_results",
+    "list_exports",
+    "profiling_exp_from_dict",
+    "profiling_exp_to_dict",
+    "quilt_from_dict",
+    "quilt_to_dict",
+    "register_tile_type",
+    "results_from_dict",
+    "results_to_dict",
+    "ruleset_from_dict",
+    "ruleset_to_dict",
+    "set_data_dir",
+    "spec_from_dict",
+    "spec_to_dict",
+    "summarize_exports",
+    "tag_from_dict",
+    "tag_to_dict",
+    "tile_from_dict",
+    "tile_to_dict",
+    "to_dict",
+]
 
 logger = logging.getLogger(__name__)
 

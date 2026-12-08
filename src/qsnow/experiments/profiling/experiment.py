@@ -23,6 +23,10 @@ from qsnow.interface.models import Coord
 if TYPE_CHECKING:
     from qsnow.visualize.visualize import VisualizationStyle
 
+__all__ = [
+    "ProfilingExp",
+]
+
 logger = logging.getLogger(__name__)
 
 

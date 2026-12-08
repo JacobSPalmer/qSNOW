@@ -19,6 +19,10 @@ from qsnow.interface.noise import (
     Uniform,
 )
 
+__all__ = [
+    "main",
+]
+
 logger = logging.getLogger(__name__)
 MODEL_CHOICES = (
     "gaussian",

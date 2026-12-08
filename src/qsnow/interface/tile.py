@@ -14,6 +14,10 @@ from .rules import Ruleset
 if TYPE_CHECKING:
     from .chip import Chip
 
+__all__ = [
+    "LogicalTile",
+]
+
 logger = logging.getLogger(__name__)
 
 
