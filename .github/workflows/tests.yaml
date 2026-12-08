@@ -3,8 +3,16 @@ name: Test Suite
 on:
   push:
     branches: [ main ]
-  pull_request: 
+  pull_request:
     branches: [ main ]
+  # Weekly run against the newest dependency releases, which is what `pip install qsnow` resolves.
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -24,7 +32,7 @@ jobs:
       - name: Install Dependencies
         run: pip install -e ".[test]"
 
-      - name: Run Pytest SUite
+      - name: Run Pytest Suite
         run: pytest --cov=qsnow --cov-report=xml:coverage.xml --junitxml=pytest.xml
 
       - name: Publish Test and Coverage Report

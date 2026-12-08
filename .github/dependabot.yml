@@ -1,0 +1,11 @@
+version: 2
+updates:
+  # The GitHub Actions used in CI, grouped into one weekly pull request.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      actions:
+        patterns:
+          - "*"
