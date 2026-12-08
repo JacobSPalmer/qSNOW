@@ -397,21 +397,27 @@ class Chip(Grid):
         return True
 
     def add_tiles(
-        self, tile_map: Dict[Coord, LogicalTile], *, place_valid_subset=False
-    ) -> None:
-        """
-        Add multiple `LogicalTiles` per the provided `Coord` -> `LogicalTile` map provided.
-        If `place_valid_subset` is `True`, any tile in the map with a valid loc will be placed regardless of if the other tiles validity.
-        """
+        self, tile_map: Dict[Coord, LogicalTile], *, place_valid_subset: bool = False
+    ) -> bool:
+        """Place several tiles, each at its origin in `tile_map`.
 
-        if not place_valid_subset and any(
-            not self._validate_tile_placements_with_warnings(t, c)
-            for c, t in tile_map.items()
-        ):
-            return
+        By default the batch is all or nothing: it is tried first on a copy of the chip,
+        so tiles that overlap each other are caught too, and if any tile is rejected
+        none is placed.
 
-        for c, t in tile_map.items():
-            self.add_tile(t, c)
+        Args:
+            tile_map: Each tile, keyed by the origin to place it at.
+            place_valid_subset: Place every tile that fits and skip the rest.
+
+        Returns:
+            Whether every tile was placed.
+        """
+        if not place_valid_subset:
+            trial = self.copy()
+            if not all(trial.add_tile(t.copy(), c) for c, t in tile_map.items()):
+                return False
+        placed = [self.add_tile(t, c) for c, t in tile_map.items()]
+        return all(placed)
 
     def clear_tiles(self) -> None:
         """

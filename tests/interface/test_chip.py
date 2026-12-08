@@ -255,6 +255,25 @@ class TestTileClassProperties:
         assert logical_tile.circuit_origin == (0, 0)
 
 
+class TestAddTiles:
+    @pytest.mark.filterwarnings("ignore")
+    def test_a_batch_whose_tiles_overlap_each_other_places_none(self, lg_chip):
+        first, second = SCTile(3), SCTile(3)
+        assert lg_chip.add_tiles({(0, 0): first, (2, 2): second}) is False
+        assert lg_chip.tiles == []
+        assert not first.initialized() and not second.initialized()
+
+    def test_a_batch_that_fits_places_every_tile(self, lg_chip):
+        assert lg_chip.add_tiles({(0, 0): SCTile(3), (10, 10): SCTile(3)}) is True
+        assert len(lg_chip.tiles) == 2
+
+    @pytest.mark.filterwarnings("ignore")
+    def test_place_valid_subset_places_what_fits(self, lg_chip):
+        batch = {(0, 0): SCTile(3), (2, 2): SCTile(3)}
+        assert lg_chip.add_tiles(batch, place_valid_subset=True) is False
+        assert len(lg_chip.tiles) == 1
+
+
 class TestChipTilePlacement:
     def test_add_tile_at_default_origin_succeeds(
         self, chip: Chip, logical_tile: LogicalTile

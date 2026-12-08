@@ -81,9 +81,7 @@ def test_run_chunking_is_result_identical(chip, logical_tile):
     single_batch = _strong_id_map(
         ProfilingExp(chip=chip, tile=logical_tile), batch_size=len(profile) + 5
     )
-    chunked = _strong_id_map(
-        ProfilingExp(chip=chip, tile=logical_tile), batch_size=1
-    )
+    chunked = _strong_id_map(ProfilingExp(chip=chip, tile=logical_tile), batch_size=1)
 
     assert set(single_batch) == set(profile)
     assert chunked == single_batch
@@ -119,6 +117,12 @@ def test_run_records_no_topup_ceiling_when_floor_is_disabled(chip, logical_tile)
     assert exp.config["min_errors"] == 0
     assert exp.config["max_topup_shots"] is None
     assert "topup" not in exp.config["stats"]["runtime"]
+
+
+class TestConstruction:
+    def test_results_passed_at_construction_are_kept(self, chip, logical_tile):
+        results = {(0, 0): {"ler": 0.01}}
+        assert ProfilingExp(chip, logical_tile, results=results).results == results
 
 
 class TestRunLeavesTheSetupUntouched:

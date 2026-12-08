@@ -401,6 +401,10 @@ _DEFAULT_TRIGGERS: List[Trigger] = [
 ]
 
 
+# The built-in triggers and filters that select qubits by their CSS type.
+_CSS_TYPED_NAMES = frozenset({"all_measures", "data", "x_measures", "z_measures"})
+
+
 class Ruleset:
     def __init__(self, injection_rules: Optional[List[InjectionRule]] = None):
         # Copied, so neither a constructor default nor a caller's list is ever aliased
@@ -421,6 +425,17 @@ class Ruleset:
             (self._triggers.keys() - {t.name for t in _DEFAULT_TRIGGERS})
             | (self._filters.keys() - {f.name for f in _DEFAULT_FILTERS})
             | (self._sources.keys() - {s.name for s in _DEFAULT_SOURCES})
+        )
+
+    def needs_css_types(self) -> bool:
+        """Whether any rule selects qubits by CSS type (data, X or Z measure).
+
+        Such rules match nothing on a tile whose qubits have no CSS type.
+        """
+        return any(
+            rule.trigger in _CSS_TYPED_NAMES
+            or any(c.filter in _CSS_TYPED_NAMES for c in [*rule.before, *rule.after])
+            for rule in self._rules
         )
 
     # ------------------------------------------------------------------

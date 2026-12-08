@@ -41,7 +41,9 @@ class ProfilingExp(Experiment):
         # run() places and moves the tile, so work on copies, never the caller's
         self.tile = self.tile.copy()
         self.chip = self.chip.copy()
+        results = self.results  # Experiment.__init__ resets it
         super().__init__()
+        self.results = results
         if not self.profile:
             self.profile = self.chip.candidate_placements(self.tile)
 

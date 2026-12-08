@@ -5,6 +5,7 @@ import stim
 from qsnow.interface.chip import Chip
 from qsnow.interface.codes.rsc import SCTile
 from qsnow.interface.models import CSSType
+from qsnow.interface.presets import si1000
 from qsnow.interface.rules import ChannelRule, InjectionRule, Ruleset
 from qsnow.interface.tile import LogicalTile
 
@@ -134,6 +135,7 @@ class TestNoiseInjectionOrdering:
         assert out[cx_idx + 2].gate_args_copy() == [0.03]
         assert out[cx_idx + 3].gate_args_copy() == [0.04]
 
+    @pytest.mark.filterwarnings("ignore:This tile's ruleset has rules for data")
     def test_rule_with_failing_trigger_contributes_no_channels(
         self, two_qubit_circuit, chip: Chip
     ):
@@ -166,6 +168,7 @@ class TestNoiseInjectionOrdering:
 
         assert names(tile.circuit) == ["QUBIT_COORDS", "H", "DEPOLARIZE1"]
 
+    @pytest.mark.filterwarnings("ignore:This tile's ruleset has rules for data")
     def test_exclusive_rule_whose_trigger_fails_does_not_block_lower_rules(
         self, one_qubit_circuit, chip: Chip
     ):
@@ -662,3 +665,41 @@ class TestSurfaceCodeCouplerNoise:
         assert 0.2 in after
         assert sorted(set(before)) == [pytest.approx(0.01)]
         assert sorted(set(after)) == [pytest.approx(0.01), pytest.approx(0.2)]
+
+
+class TestUntypedTileWarning:
+    """A ruleset that selects qubits by CSS type matches nothing on an untyped tile, so
+    the noise it describes would be silently missing from the circuit."""
+
+    def test_type_based_rules_on_an_untyped_tile_warn(self, chip, surface_code_circuit):
+        tile = LogicalTile(surface_code_circuit, ruleset=si1000())
+        chip.add_tile(tile)
+        with pytest.warns(UserWarning, match="none of its qubits has a CSS type"):
+            tile.circuit
+
+    def test_a_code_tile_with_typed_qubits_does_not_warn(self, chip, recwarn):
+        tile = SCTile(3)
+        chip.add_tile(tile)
+        tile.circuit
+        assert not [w for w in recwarn if "CSS type" in str(w.message)]
+
+    def test_rules_that_ignore_types_do_not_warn(
+        self, chip, surface_code_circuit, recwarn
+    ):
+        ruleset = Ruleset(
+            [InjectionRule("H", "any", after=[ChannelRule("Z_ERROR", "all_qubits")])]
+        )
+        tile = LogicalTile(surface_code_circuit, ruleset=ruleset)
+        chip.add_tile(tile)
+        tile.circuit
+        assert not [w for w in recwarn if "CSS type" in str(w.message)]
+
+
+class TestCopyKeepsTheSubclass:
+    def test_subclass_without_its_own_copy_is_not_downgraded(
+        self, surface_code_circuit
+    ):
+        class Custom(LogicalTile):
+            pass
+
+        assert type(Custom(surface_code_circuit).copy()) is Custom

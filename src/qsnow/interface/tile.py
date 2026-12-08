@@ -3,12 +3,13 @@ from __future__ import annotations
 import logging
 from copy import deepcopy
 from typing import TYPE_CHECKING, Dict, List, Literal, Optional, Tuple, Union
+from warnings import warn
 
 from stim import Circuit, CircuitRepeatBlock
 
 from .grid import Grid
 from .lattice import CHECKERBOARD, Lattice
-from .models import Coord, Qubit, ShiftFunction, Status, Tag, TileSpec
+from .models import Coord, CSSType, Qubit, ShiftFunction, Status, Tag, TileSpec
 from .rules import Ruleset
 
 if TYPE_CHECKING:
@@ -327,7 +328,7 @@ class LogicalTile(Grid):
 
     def copy(self) -> LogicalTile:
         """Return a fresh uninitialized copy: same circuit, ruleset, and annotations."""
-        return LogicalTile(
+        return type(self)(
             self.base_circuit,
             x_buffer=self._x_buffer,
             y_buffer=self._y_buffer,
@@ -401,6 +402,16 @@ class LogicalTile(Grid):
 
     # TODO - make debug_tags a global configuration flag when that refactor is up
     def _inject_circuit_noise(self, debug_tags=False) -> Circuit:
+        if self._ruleset.needs_css_types() and all(
+            q.type == CSSType.UNASSIGNED for q in self.qubits
+        ):
+            warn(
+                "This tile's ruleset has rules for data or measure qubits, but none of "
+                "its qubits has a CSS type, so those rules never fire and their noise "
+                "is missing from the circuit. Use a code tile such as SCTile, or "
+                "subclass LogicalTile and assign types in _init_tile_qubit_types().",
+                stacklevel=3,
+            )
         i2q = self._extract_i2q_map()
         return Circuit("\n".join(self._process_circuit(self._circuit, i2q, debug_tags)))
 

@@ -48,6 +48,18 @@ class TestTriggers:
 
 
 class TestRuleset:
+    def test_needs_css_types_when_a_trigger_selects_by_type(self):
+        assert Ruleset([InjectionRule("H", "data")]).needs_css_types()
+
+    def test_needs_css_types_when_a_channel_filter_selects_by_type(self):
+        rule = InjectionRule("H", "any", after=[ChannelRule("Z_ERROR", "x_measures")])
+        assert Ruleset([rule]).needs_css_types()
+
+    def test_type_free_rules_need_no_css_types(self):
+        rule = InjectionRule("H", "any", after=[ChannelRule("Z_ERROR", "all_qubits")])
+        assert not Ruleset([rule]).needs_css_types()
+        assert not Ruleset().needs_css_types()
+
     def test_default_rules_are_not_shared_between_rulesets(self):
         a, b = Ruleset(), Ruleset()
         a.add_rule(InjectionRule("R", "all_qubits"))

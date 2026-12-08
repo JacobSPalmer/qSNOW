@@ -241,7 +241,7 @@ class Qubit:
         return self.status != Status.INACTIVE
 
     def __repr__(self) -> str:
-        return f"{self.__class__.__name__}(loc={self.loc}, status={self.status}, type={self.type}, noise={self.noise})"
+        return f"{self.__class__.__name__}(loc={self._loc}, status={self.status}, type={self.type}, noise={self.noise})"
 
 
 def coupler_key(a: Coord, b: Coord) -> CouplerKey:
