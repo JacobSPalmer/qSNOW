@@ -50,7 +50,7 @@ conda activate qSNOW
 pip install -e ".[notebook]"
 ```
 
-Figures display in a notebook without any extra. The `notebook` extra adds static image export (`kaleido`), a Jupyter kernel, and the `ipywidgets` explorers in `qsnow.visualize.widgets`. Leave it off (`pip install -e .`) for scripts and batch runs.
+Figures display in a notebook without any extra. The `notebook` extra adds static image export (`kaleido`, which also needs Google Chrome; `plotly_get_chrome` installs one), a Jupyter kernel, and the `ipywidgets` explorers in `qsnow.visualize.widgets`. Leave it off (`pip install -e .`) for scripts and batch runs.
 
 This installs the current build as a local package such that it can be used as would any other PyPi package:
 
