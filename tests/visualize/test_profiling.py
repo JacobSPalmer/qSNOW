@@ -509,7 +509,7 @@ class TestBaselineLegend:
         fig.canvas.draw()
 
         after = [lg.get_window_extent().bounds for lg in _cdf_legends(fig)]
-        assert after == pytest.approx(before)
+        assert np.ravel(after) == pytest.approx(np.ravel(before))
 
     def test_save_writes_the_figure(self, data_root, tmp_path):
         out = tmp_path / "figs" / "cdf.png"  # parent does not exist yet
