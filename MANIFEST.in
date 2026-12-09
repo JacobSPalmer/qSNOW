@@ -1,0 +1,7 @@
+# setuptools-scm adds every file git tracks; the sdist only needs the package, its tests and the project files.
+prune demo
+prune docs
+prune optim
+prune uml
+prune .github
+exclude .gitignore Makefile ruff.toml
