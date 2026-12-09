@@ -82,6 +82,7 @@ def test_module_noise_is_visible_through_the_quilt(quilt):
 def test_quilt_writes_reach_the_modules(quilt):
     quilt.set_noise_map({(12, 2): 0.03})
     assert quilt.module_map[(10, 0)].loc((2, 2)).noise.p == 0.03
+    assert quilt.coupler((11, 1), (12, 2)).noise.p == pytest.approx(0.015)
 
     quilt.generate_uniform_noise(0.01)
     for module in quilt.modules:

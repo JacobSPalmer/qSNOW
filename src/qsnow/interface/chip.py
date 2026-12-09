@@ -191,11 +191,13 @@ class Chip(Grid):
         False while every coupler still equals the endpoint combination
         `derive_coupler_noise` produced.
         """
-        mode = self.spec.coupler_mode
-        # isclose, not ==, so a chip whose rates round-tripped through JSON is not
-        # misreported as independent over a final-digit difference.
-        return any(
-            not isclose(c.noise.p, self._endpoint_rate(c, mode)) for c in self.couplers
+        return not all(self._follows_endpoints(c) for c in self.couplers)
+
+    def _follows_endpoints(self, coupler: Coupler) -> bool:
+        """Whether `coupler` still has the rate its endpoints give it under the mode."""
+        # isclose, not ==, so rates that round-tripped through JSON still match.
+        return isclose(
+            coupler.noise.p, self._endpoint_rate(coupler, self.spec.coupler_mode)
         )
 
     @property
@@ -239,10 +241,13 @@ class Chip(Grid):
         """Assign qubit rates directly, overriding whatever they were derived from.
 
         The chip no longer matches its recorded recipe, so `spec.noise_model` is
-        cleared. Couplers are not re-derived, which would discard rates set on them by
-        hand; call `derive_coupler_noise` for that.
+        cleared. Couplers that still follow their endpoints are re-derived from the new
+        rates; a coupler with a rate of its own, set by hand or generated, keeps it.
         """
+        following = [c for c in self.couplers if self._follows_endpoints(c)]
         self._write_site_rates(noise_map)
+        for coupler in following:
+            coupler.noise.p = self._endpoint_rate(coupler, self.spec.coupler_mode)
         self._clear_noise_model()
 
     def _write_site_rates(

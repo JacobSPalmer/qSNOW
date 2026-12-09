@@ -619,6 +619,21 @@ class TestCouplerNoise:
 
         assert chip.coupler((0, 0), (1, 1)).noise.p == 0.2
 
+    def test_set_noise_map_rederives_couplers_that_follow_their_endpoints(self, chip):
+        """On a new chip every coupler follows its endpoints, so hand-set site rates
+        must reach the couplers, or coupler-priced gates would run noise-free."""
+        chip.set_noise_map({c: 0.002 for c in chip.grid})
+
+        assert all(c.noise.p == pytest.approx(0.002) for c in chip.couplers)
+
+    def test_set_noise_map_keeps_a_generated_coupler_landscape(self, chip: Chip):
+        chip.generate_coupler_noise(RandomGaussian(0.02, 0.004, seed=2))
+        before = [c.noise.p for c in chip.couplers]
+
+        chip.set_noise_map({c: 0.002 for c in chip.grid})
+
+        assert [c.noise.p for c in chip.couplers] == before
+
     def test_set_noise_map_clears_the_recorded_recipe(self, chip: Chip):
         """A hand-edited landscape no longer matches its recipe, so a saved chip must
         not claim it."""
