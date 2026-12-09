@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import logging
 from copy import deepcopy
-from typing import TYPE_CHECKING, Dict, List, Literal, Optional, Tuple, Union
+from functools import cached_property
+from typing import TYPE_CHECKING, Dict, FrozenSet, List, Literal, Optional, Tuple, Union
 from warnings import warn
 
-from stim import Circuit, CircuitRepeatBlock
+from stim import Circuit, CircuitRepeatBlock, gate_data
 
 from .grid import Grid
 from .lattice import CHECKERBOARD, Lattice
@@ -143,6 +144,29 @@ class LogicalTile(Grid):
         The original STIM circuit used to initialize the tile.
         """
         return self._base_circuit
+
+    @cached_property
+    def gate_offsets(self) -> FrozenSet[Coord]:
+        """The coordinate steps between the two qubits of each two-qubit gate.
+
+        A chip can run the tile only if its couplers join sites these steps apart.
+        Shifting the tile leaves them unchanged, so they are read once, from the base
+        circuit.
+        """
+        coords = self._base_circuit.get_final_qubit_coordinates()
+
+        def offsets(circuit: Circuit):
+            for instr in circuit:
+                if isinstance(instr, CircuitRepeatBlock):
+                    yield from offsets(instr.body_copy())
+                elif gate_data(instr.name).is_two_qubit_gate:
+                    targets = instr.targets_copy()
+                    for a, b in zip(targets[::2], targets[1::2]):
+                        if all(t.is_qubit_target and t.value in coords for t in (a, b)):
+                            (ax, ay), (bx, by) = (coords[t.value][:2] for t in (a, b))
+                            yield (int(bx - ax), int(by - ay))
+
+        return frozenset(offsets(self._base_circuit))
 
     @staticmethod
     def _origin_of(circuit: Circuit) -> Coord:

@@ -239,7 +239,8 @@ class Chip(Grid):
         """Assign qubit rates directly, overriding whatever they were derived from.
 
         The chip no longer matches its recorded recipe, so `spec.noise_model` is
-        cleared.
+        cleared. Couplers are not re-derived, which would discard rates set on them by
+        hand; call `derive_coupler_noise` for that.
         """
         self._write_site_rates(noise_map)
         self._clear_noise_model()
@@ -436,7 +437,7 @@ class Chip(Grid):
             Whether every tile was placed.
         """
         if not place_valid_subset:
-            trial = self.copy()
+            trial = self.copy(copy_tiles=True)
             if not all(trial.add_tile(t.copy(), c) for c, t in tile_map.items()):
                 return False
         placed = [self.add_tile(t, c) for c, t in tile_map.items()]
@@ -500,7 +501,9 @@ class Chip(Grid):
 
         The single home of the placement constraints, in the order they are checked:
         the chip is not a module of a quilt; the origin is a lattice site; every tile
-        qubit lands on a lattice site; the footprint is unoccupied; the footprint is in
+        qubit lands on a lattice site; the chip couples every pair the tile's two-qubit
+        gates join, when the tile's ruleset prices gates from their coupler; the
+        footprint is unoccupied; the footprint is in
         bounds; every site of the footprint, buffer included, is a qubit of the chip
         (which a chip with holes, such as a quilt, may lack inside its bounds).
         `is_valid_tile_placement`, `add_tile`, and `LogicalTile.shift_by` all decide
@@ -545,6 +548,13 @@ class Chip(Grid):
                 fatal=True,
             )
 
+        if self._uncoupled_gate_offsets(tile) and tile.ruleset.uses_source("coupler"):
+            return PlacementRejection(
+                self._uncoupled_gates_message(tile)
+                + " Its ruleset prices gates from their coupler, so it cannot run here.",
+                fatal=True,
+            )
+
         if not self._validate_empty_region(footprint, ignoring):
             return PlacementRejection(
                 f"Invalid tile placement. Qubits within ({origin} x {bound}) are currently "
@@ -569,12 +579,35 @@ class Chip(Grid):
 
         return None
 
+    def _uncoupled_gate_offsets(self, tile: LogicalTile) -> List[Coord]:
+        """The steps between gated qubits of `tile` that no coupler of this chip spans."""
+        return sorted(tile.gate_offsets - set(self.lattice.neighbor_offsets))
+
+    def _uncoupled_gates_message(self, tile: LogicalTile) -> str:
+        return (
+            "Tile has two-qubit gates between qubits "
+            f"{_join_coords(self._uncoupled_gate_offsets(tile))} apart, which a "
+            f"'{self.lattice.name}' chip does not couple: its couplers join sites "
+            f"{_join_coords(self.lattice.neighbor_offsets)} apart."
+        )
+
     def _validate_tile_placements_with_warnings(
         self, tile: LogicalTile, loc: Coord
     ) -> bool:
-        """`placement_rejection` as `add_tile` reports it: raise if fatal, else warn."""
+        """`placement_rejection` as `add_tile` reports it: raise if fatal, else warn.
+
+        A tile whose gates join uncoupled qubits but are priced from the qubits is
+        placed, with a warning that its circuit runs gates the chip has no coupler for.
+        """
         rejection = self.placement_rejection(tile, loc)
         if rejection is None:
+            if self._uncoupled_gate_offsets(tile):
+                warn(
+                    self._uncoupled_gates_message(tile)
+                    + " The tile is placed, priced from its qubits, but its circuit "
+                    "does not describe gates this chip can run.",
+                    stacklevel=3,
+                )
             return True
         if rejection.fatal:
             raise ValueError(rejection.reason)
@@ -697,8 +730,13 @@ class Chip(Grid):
             lattice=self.lattice,
         )
         if copy_tiles:
-            new_chip.add_tiles({c: t.copy() for c, t in self.tile_map.items()})
+            self._copy_tiles_onto(new_chip)
         return new_chip
+
+    def _copy_tiles_onto(self, other: Chip) -> None:
+        """Place a copy of each of this chip's tiles on `other`, at the same origin."""
+        for c, t in self.tile_map.items():
+            other.add_tile(t.copy(), c)
 
     def cut(self, start: Coord, length: int, height: int) -> Chip:
         """

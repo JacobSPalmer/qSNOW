@@ -389,6 +389,7 @@ def _resolve_runs(
     directory: Optional[PathLike],
     run_set: Optional[ProfileRunSet],
     *,
+    label: Optional[str] = None,
     partial: bool = False,
 ) -> ProfileRunSet:
     """Return the runs a figure draws, keyed by distance in drawing order.
@@ -401,6 +402,7 @@ def _resolve_runs(
             when loading, and every distance in `run_set`, ascending, otherwise.
         directory: The data folder to load from; must be `None` with `run_set`.
         run_set: Runs already in memory, such as `ProfilingExp.sweep` returns.
+        label: The sweep to load when `directory` holds more than one.
         partial: Let `run_set` lack some of `distances`, which are then left out.
 
     Returns:
@@ -412,7 +414,9 @@ def _resolve_runs(
     """
     if run_set is None:
         return load_profile_runs(
-            DEFAULT_DISTANCES if distances is None else distances, directory
+            DEFAULT_DISTANCES if distances is None else distances,
+            directory,
+            label=label,
         )
     if directory is not None:
         raise ValueError(
@@ -442,6 +446,7 @@ def ler_cdf(
     directory: Optional[PathLike] = None,
     *,
     result_set: Optional[ProfileRunSet] = None,
+    label: Optional[str] = None,
     limits: tuple[float | None, float | None] = (None, None),
     whisker: bool = True,
     band: bool = True,
@@ -453,6 +458,7 @@ def ler_cdf(
     figtext: Optional[str] = None,
     baseline_dir: Optional[PathLike] = None,
     baseline_set: Optional[ProfileRunSet] = None,
+    baseline_label: Optional[str] = None,
     baseline_alpha: float = _BASELINE_STEP_ALPHA,
     labels: Optional[Tuple[str, str]] = None,
     legend_loc: str = "best",
@@ -475,6 +481,8 @@ def ler_cdf(
         directory: The data folder the sweep was saved under. Defaults to the
             configured data root. Not used with `result_set`.
         result_set: The sweep's runs, keyed by distance, in place of `directory`.
+        label: The sweep's name, as given to `ProfilingExp.sweep(label=...)`, when
+            `directory` holds more than one sweep.
         limits: `(low, high)` LER range of the x-axis, shared by both panels; `None`
             leaves that end on auto.
         whisker: Add a horizontal boxplot of the same data beneath the CDF.
@@ -503,6 +511,7 @@ def ler_cdf(
             model.
         baseline_set: The baseline's runs in memory, in place of `baseline_dir`. It
             may cover only some of the distances; the rest are drawn without one.
+        baseline_label: `label` for the baseline's folder.
         baseline_alpha: Opacity of the baseline's steps.
         labels: `(profiled, baseline)` names for the secondary key, overriding the
             noise-model names.
@@ -529,12 +538,14 @@ def ler_cdf(
 
     if box_scale <= 0:
         raise ValueError(f"box_scale must be > 0, got {box_scale}")
-    runs = _resolve_runs(distances, directory, result_set)
+    runs = _resolve_runs(distances, directory, result_set, label=label)
     distances = list(runs)
     baseline = (
         None
         if baseline_dir is None and baseline_set is None
-        else _resolve_runs(distances, baseline_dir, baseline_set, partial=True)
+        else _resolve_runs(
+            distances, baseline_dir, baseline_set, label=baseline_label, partial=True
+        )
     )
 
     if whisker:
@@ -653,6 +664,7 @@ def ler_histogram(
     directory: Optional[PathLike] = None,
     *,
     result_set: Optional[ProfileRunSet] = None,
+    label: Optional[str] = None,
     scope: Literal["ler", "errors"] = "ler",
     limits: Tuple[Optional[float], Optional[float]] = (None, None),
     title: bool = True,
@@ -670,6 +682,8 @@ def ler_histogram(
         directory: The data folder the sweep was saved under. Defaults to the
             configured data root. Not used with `result_set`.
         result_set: The sweep's runs, keyed by distance, in place of `directory`.
+        label: The sweep's name, as given to `ProfilingExp.sweep(label=...)`, when
+            `directory` holds more than one sweep.
         scope: The quantity binned.
         limits: `(low, high)` x-range applied to every subplot, so distances stay
             directly comparable.
@@ -692,7 +706,7 @@ def ler_histogram(
 
     import matplotlib.pyplot as plt
 
-    runs = _resolve_runs(distances, directory, result_set)
+    runs = _resolve_runs(distances, directory, result_set, label=label)
     distances = list(runs)
 
     cols = min(_MAX_HIST_COLS, len(distances))
@@ -785,8 +799,10 @@ def ler_table(
     directory: Optional[PathLike] = None,
     *,
     result_set: Optional[ProfileRunSet] = None,
+    label: Optional[str] = None,
     baseline_dir: Optional[PathLike] = None,
     baseline_set: Optional[ProfileRunSet] = None,
+    baseline_label: Optional[str] = None,
     bad: float = 0.005,
     labels: Optional[Tuple[str, str]] = None,
     verbose: bool = False,
@@ -812,8 +828,11 @@ def ler_table(
             configured data root. Not used with `result_set`.
         result_set: The profiled sweep's runs, keyed by distance, in place of
             `directory`.
+        label: The sweep's name, as given to `ProfilingExp.sweep(label=...)`, when
+            `directory` holds more than one sweep.
         baseline_dir: The data folder of the sweep to compare against.
         baseline_set: The baseline's runs in memory, in place of `baseline_dir`.
+        baseline_label: `label` for the baseline's folder.
         bad: The LER threshold the yield row counts placements at or under.
         labels: `(profiled, baseline)` column names, overriding each chip's recorded
             noise-model name.
@@ -834,9 +853,11 @@ def ler_table(
             "ler_table compares against a baseline: pass `baseline_dir` or "
             "`baseline_set`."
         )
-    runs = _resolve_runs(distances, directory, result_set)
+    runs = _resolve_runs(distances, directory, result_set, label=label)
     distances = list(runs)
-    baseline = _resolve_runs(distances, baseline_dir, baseline_set)
+    baseline = _resolve_runs(
+        distances, baseline_dir, baseline_set, label=baseline_label
+    )
     first = distances[0]
     p_label, b_label = _series_labels(runs[first], baseline[first], labels)
 

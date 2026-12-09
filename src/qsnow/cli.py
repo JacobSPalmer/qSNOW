@@ -90,17 +90,21 @@ def run_and_serialize_profiling_experiment(
     coupler_center=None,
     coupler_seed=None,
     correlation=None,
+    keep_noise=False,
 ):
-    logger.info(f"Creating chip with {noise_model} noise model using {seed}")
-    if chip.spec.noise_model is None:
+    """Give `chip` the flags' noise, unless `keep_noise`, and sweep it over `distances`.
+
+    A chip loaded with `--chip` passes `keep_noise`: its site and coupler rates are used
+    as saved, and the noise flags are ignored.
+    """
+    if not keep_noise:
+        logger.info(f"Creating chip with {noise_model} noise model using {seed}")
         chip.generate_noise(
             distribution_from_flags(
                 noise_model, location, deviation, skew, center, seed
             )
         )
-    # Couplers: derived from their endpoints unless a model of their own is asked for. A
-    # chip loaded from a flake that already carries one is used as saved, like the sites.
-    if coupler_model != DERIVED and chip.spec.coupler_model is None:
+    if not keep_noise and coupler_model != DERIVED:
         if coupler_location is None:
             raise ValueError(
                 "coupler_location is required when coupler_model is not derived."
@@ -151,7 +155,7 @@ def save_configuration(
     """
 
     def format_str(name, values):
-        if isinstance(values, list):
+        if isinstance(values, (list, tuple)):
             joined = "\n".join([str(v) for v in values])
             return f"--{name}\n{joined}\n"
         else:
@@ -165,6 +169,7 @@ def save_configuration(
     }
     config_arr = []
     filename = args.pop("name")
+    args.pop("command", None)
     config_arr.append(format_str("name", filename))
     for k, v in args.items():
         v = resolved.get(k, v)
@@ -244,8 +249,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         "--mean",
         dest="location",
         type=float,
-        required=True,
-        help="Location of the PER distribution: the mean (or median, see --center) for gaussian/contour models; for log-skewed-contour the median rate; for uniform the single PER value. --mean is accepted as an alias for saved configs.",
+        required=False,
+        default=None,
+        help="Location of the PER distribution, required unless --chip is given: the mean (or median, see --center) for gaussian/contour models; for log-skewed-contour the median rate; for uniform the single PER value. --mean is accepted as an alias for saved configs.",
     )
     profile.add_argument(
         "--deviation",
@@ -400,6 +406,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         )
 
     if not args.chip:
+        if args.location is None:
+            profile.error("--location is required unless --chip is given.")
         try:
             distribution_from_flags(
                 args.model, args.location, args.deviation, args.skew, args.center
@@ -449,6 +457,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         max_errors=args.max_errors,
         min_errors=args.min_errors,
         shot_ceiling=args.shot_ceiling,
+        keep_noise=bool(args.chip),
     )
     if args.save_config:
         save_configuration(vars(args), chip, args.name, args.directory)

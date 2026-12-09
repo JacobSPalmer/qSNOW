@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import sys
+import tokenize
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -35,16 +36,21 @@ logger = logging.getLogger(__name__)
 
 def _has_main_guard(source: str) -> bool:
     """Whether `source` has an `if __name__ == "__main__":` block."""
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.If) and isinstance(node.test, ast.Compare):
-            names = [node.test.left, *node.test.comparators]
-            if any(
-                isinstance(n, ast.Name) and n.id == "__name__" for n in names
-            ) and any(
-                isinstance(n, ast.Constant) and n.value == "__main__" for n in names
-            ):
-                return True
-    return False
+    tests = (n.test for n in ast.walk(ast.parse(source)) if isinstance(n, ast.If))
+    return any(
+        _compares_name_to_main(node)
+        for test in tests
+        for node in ast.walk(test)
+        if isinstance(node, ast.Compare)
+    )
+
+
+def _compares_name_to_main(compare: ast.Compare) -> bool:
+    """Whether `compare` sets `__name__` against `"__main__"`, in either order."""
+    names = [compare.left, *compare.comparators]
+    return any(isinstance(n, ast.Name) and n.id == "__name__" for n in names) and any(
+        isinstance(n, ast.Constant) and n.value == "__main__" for n in names
+    )
 
 
 def _require_main_guard() -> None:
@@ -53,7 +59,8 @@ def _require_main_guard() -> None:
     sinter starts its workers with `spawn`, which re-imports the main script in each
     one. A script that samples at module level, outside `if __name__ == "__main__":`,
     makes every worker fail while starting up, and the parent then waits forever.
-    Notebooks, the REPL and `python -c` have no script file and are unaffected.
+    Notebooks, the REPL and `python -c` have no script file and are unaffected, and a
+    script that cannot be read or parsed is let through.
 
     Raises:
         RuntimeError: If the main module is a `.py` file with no `__main__` guard.
@@ -62,10 +69,12 @@ def _require_main_guard() -> None:
     if not path or not path.endswith(".py"):
         return
     try:
-        source = Path(path).read_text()
-    except OSError:
+        with tokenize.open(path) as script:
+            source = script.read()
+        guarded = _has_main_guard(source)
+    except (OSError, SyntaxError, ValueError):
         return
-    if not _has_main_guard(source):
+    if not guarded:
         raise RuntimeError(
             f'{Path(path).name} has no `if __name__ == "__main__":` block. Sampling '
             "starts worker processes that re-run the script, so put the code that runs "

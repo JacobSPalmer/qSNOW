@@ -45,6 +45,8 @@ _NOISE_CHANNEL_OPS = [
     "Z_ERROR",
 ]
 _MULTI_Q_NOISE_CHANNEL_OPS = ["CORRELATED_ERROR", "DEPOLARIZE2", "PAULI_CHANNEL_2"]
+# Depolarizing rates past full mixing, which STIM cannot build an error model from.
+_MAX_RATE = {"DEPOLARIZE1": 3 / 4, "DEPOLARIZE2": 15 / 16}
 _TWO_CLIFFORD_OPS = [
     "CNOT",
     "CX",
@@ -487,6 +489,14 @@ class Ruleset:
     def remove_source(self, source_name: str):
         self._sources.pop(source_name)
 
+    def uses_source(self, source_name: str) -> bool:
+        """Whether any channel rule is priced from the source named `source_name`."""
+        return any(
+            channel.source == source_name
+            for rule in self._rules
+            for channel in (*rule.before, *rule.after)
+        )
+
     def rate_for(
         self,
         channel_rule: ChannelRule,
@@ -509,19 +519,22 @@ class Ruleset:
             The channel's probability.
 
         Raises:
-            ValueError: If the scaled rate falls outside [0, 1], naming the rule, so
-                the failure surfaces here rather than as a STIM parse error later.
+            ValueError: If the scaled rate is negative or past the channel's maximum
+                (`_MAX_RATE`), naming the rule, so the failure surfaces here rather
+                than inside STIM later.
         """
         base = self._sources.get(channel_rule.source, Source()).func(
             targets, qubits, coupler_at
         )
         rate = base * channel_rule.scalar
-        if not 0.0 <= rate <= 1.0:
+        cap = _MAX_RATE.get(channel_rule.channel, 1.0)
+        if not 0.0 <= rate <= cap:
             raise ValueError(
                 f"Rule {channel_rule.name or channel_rule.channel!r} prices its "
                 f"{channel_rule.channel} at {rate:.4g} ({channel_rule.scalar:g} x the "
-                f"{channel_rule.source} rate {base:.4g}), which is not a probability. "
-                "Lower the chip's rates or the rule's scalar."
+                f"{channel_rule.source} rate {base:.4g}), outside the [0, {cap:g}] "
+                f"{channel_rule.channel} accepts. Lower the chip's rates or the rule's "
+                "scalar."
             )
         return rate
 

@@ -625,6 +625,30 @@ class TestShow:
 
 
 class TestLerTable:
+    def test_label_picks_a_sweep_from_a_shared_folder(self, tmp_path, save_sweep):
+        """Two sweeps saved under one data root are told apart by their label."""
+        serialize.set_data_dir(tmp_path)
+        try:
+            for name, ler in [("a", 0.001), ("b", 0.004)]:
+                exp = ProfilingExp(chip=Chip(10, 10), tile=SCTile(3))
+                exp.config["shots"] = 1_000
+                exp.results = {
+                    loc: {"shots": 1_000, "errors": round(ler * 1_000), "ler": ler}
+                    for loc in exp.profile[:3]
+                }
+                exp.save(label=f"{name}_d3_10x10")
+                exp.save_results(label=f"{name}_d3_10x10")
+        finally:
+            serialize.set_data_dir()
+
+        rows = ler_table(
+            [3], tmp_path, label="b", baseline_dir=tmp_path, baseline_label="a"
+        )
+        ratio = next(r["ratio"] for r in rows if r["stat"] == "median")
+        assert ratio == pytest.approx(4.0)
+        assert ler_cdf([3], tmp_path, label="a", show=False) is not None
+        assert ler_histogram([3], tmp_path, label="a", show=False) is not None
+
     def _rows(self, root, baseline, **kw):
         return ler_table(DISTANCES, root, baseline_dir=baseline, verbose=False, **kw)
 

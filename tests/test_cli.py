@@ -108,6 +108,24 @@ class TestSweep:
 
 
 class TestCouplerFlags:
+    def test_a_loaded_chip_keeps_its_rates(self, tmp_path):
+        """A chip from `--chip` has no recipe to compare against once its rates were
+        set by hand, cut from a parent or quilted, so its rates must be used as saved."""
+        chip = Chip(5, 5)
+        chip.set_noise_map({c: 0.002 for c in chip.grid})
+        couplers = [c.noise.p for c in chip.couplers]
+
+        _run(
+            chip,
+            tmp_path,
+            keep_noise=True,
+            coupler_model="uniform",
+            coupler_location=0.05,
+        )
+
+        assert {q.noise.p for q in chip.qubits} == {0.002}
+        assert [c.noise.p for c in chip.couplers] == couplers
+
     def test_default_keeps_couplers_derived(self, tmp_path):
         chip = _run(Chip(5, 5), tmp_path)
         assert chip.spec.coupler_model is None
@@ -151,6 +169,7 @@ class TestCouplerFlags:
         _run(
             chip,
             tmp_path,
+            keep_noise=True,
             coupler_model="gaussian",
             coupler_location=0.05,
             coupler_deviation=0.01,
@@ -227,6 +246,22 @@ class TestSaveConfiguration:
         lines = (tmp_path / "data" / "cfg.txt").read_text().splitlines()
         assert lines[lines.index("--shots") + 1] == "200000"
 
+    def test_a_saved_config_replays(self, tmp_path, monkeypatch):
+        """`qsnow profile @cfg.txt` must rerun what `--save_config` wrote, defaults
+        included."""
+        runs = []
+        monkeypatch.setattr(
+            "qsnow.cli.run_and_serialize_profiling_experiment",
+            lambda chip, **kwargs: runs.append(kwargs) or chip,
+        )
+        flags = ["--location", "0.01", "--deviation", "0.002", "--distances", "3"]
+        flags += ["--directory", str(tmp_path), "--logger", "False"]
+        main(["profile", "--name", "cfg", *flags, "--save_config", "True"])
+
+        main(["profile", f"@{tmp_path / 'cfg.txt'}"])
+
+        assert runs[0] == runs[1]
+
 
 class TestMainValidation:
     def _main(self, argv):
@@ -239,6 +274,9 @@ class TestMainValidation:
             ["--location", "0.01", "--distances", "3", "--coupler_model", "gaussian"],
         )
         assert code == 2
+
+    def test_location_is_required_without_a_chip(self):
+        assert self._main(["--deviation", "0.002", "--distances", "3"]) == 2
 
     def test_the_default_model_without_a_deviation_is_a_parser_error(self):
         assert self._main(["--location", "0.01", "--distances", "3"]) == 2

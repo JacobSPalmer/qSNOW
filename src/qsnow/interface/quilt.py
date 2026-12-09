@@ -307,7 +307,7 @@ class QuiltedChip(Chip):
         )
         new_quilt._write_coupler_rates(self.seam_map)
         if copy_tiles:
-            new_quilt.add_tiles({c: t.copy() for c, t in self.tile_map.items()})
+            self._copy_tiles_onto(new_quilt)
         return new_quilt
 
 

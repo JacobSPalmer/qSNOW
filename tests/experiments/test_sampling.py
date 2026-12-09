@@ -445,6 +445,7 @@ class TestMainGuard:
         [
             'if __name__ == "__main__":\n    run()\n',
             "if '__main__' == __name__:\n    run()\n",
+            'if __name__ == "__main__" and not DRY:\n    run()\n',
         ],
     )
     def test_guard_is_recognised(self, source):
@@ -473,6 +474,23 @@ class TestMainGuard:
     def test_guarded_script_passes(self, monkeypatch, tmp_path):
         script = tmp_path / "sweep.py"
         script.write_text('if __name__ == "__main__":\n    exp.run()\n')
+        self._main_module(monkeypatch, script)
+        _require_main_guard()
+
+    def test_a_script_is_decoded_as_python_decodes_it(self, monkeypatch, tmp_path):
+        """The check reads a script in the encoding Python runs it with (its coding
+        declaration, else UTF-8), not the locale's, so non-ASCII text cannot stop it."""
+        script = tmp_path / "sweep.py"
+        script.write_bytes(
+            "# -*- coding: latin-1 -*-\n# café\nexp.run()\n".encode("latin-1")
+        )
+        self._main_module(monkeypatch, script)
+        with pytest.raises(RuntimeError, match=r"sweep\.py has no"):
+            _require_main_guard()
+
+    def test_an_unreadable_script_does_not_block_a_run(self, monkeypatch, tmp_path):
+        script = tmp_path / "sweep.py"
+        script.write_bytes(b"\xff\xfe not python\n")
         self._main_module(monkeypatch, script)
         _require_main_guard()
 

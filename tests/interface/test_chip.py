@@ -2,6 +2,7 @@ from dataclasses import replace
 from statistics import mean, stdev
 
 import pytest
+import stim
 from scipy import stats
 
 from qsnow.interface.chip import Chip, LogicalTile, fabricate_chips, noise_stats_frame
@@ -49,12 +50,29 @@ class TestSquareLatticeChip:
 
 
 class TestCrossLatticePlacement:
-    """Lattices nest - every checkerboard site is a square site, not the reverse."""
+    """Lattices nest - every checkerboard site is a square site, not the reverse - but a
+    tile also needs a coupler for every pair of qubits its two-qubit gates join."""
 
-    def test_checkerboard_tile_places_on_a_square_chip(self, logical_tile):
+    def test_checkerboard_tile_without_two_qubit_gates_places_on_a_square_chip(self):
+        tile = LogicalTile(
+            stim.Circuit("QUBIT_COORDS(0, 0) 0\nQUBIT_COORDS(1, 1) 1\nM 0 1")
+        )
+
+        assert Chip(10, 10, lattice=SQUARE).add_tile(tile, (0, 0))
+
+    def test_coupler_priced_diagonal_gates_are_rejected_on_a_square_chip(self):
         chip = Chip(10, 10, lattice=SQUARE)
 
-        assert chip.add_tile(logical_tile, (0, 0))
+        with pytest.raises(ValueError, match=r"\(-?1, -?1\).*'square'.*coupler"):
+            chip.add_tile(SCTile(3), (0, 0))
+
+    def test_qubit_priced_diagonal_gates_place_with_a_warning(self, logical_tile):
+        """A tile priced from its qubits never reads a coupler, so it may be placed,
+        but the user is told its gates do not match the chip's couplers."""
+        chip = Chip(10, 10, lattice=SQUARE)
+
+        with pytest.warns(UserWarning, match="does not couple"):
+            assert chip.add_tile(logical_tile, (0, 0))
 
     def test_dense_tile_is_rejected_on_a_checkerboard_chip(
         self, chip: Chip, dense_circuit
@@ -271,6 +289,12 @@ class TestAddTiles:
     def test_place_valid_subset_places_what_fits(self, lg_chip):
         batch = {(0, 0): SCTile(3), (2, 2): SCTile(3)}
         assert lg_chip.add_tiles(batch, place_valid_subset=True) is False
+        assert len(lg_chip.tiles) == 1
+
+    @pytest.mark.filterwarnings("ignore")
+    def test_a_batch_overlapping_a_placed_tile_places_none(self, lg_chip):
+        lg_chip.add_tile(SCTile(3), (0, 0))
+        assert lg_chip.add_tiles({(0, 0): SCTile(3), (12, 0): SCTile(3)}) is False
         assert len(lg_chip.tiles) == 1
 
 

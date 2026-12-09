@@ -71,6 +71,7 @@ def noise_before(instructions, idx) -> dict:
     return block
 
 
+@pytest.mark.filterwarnings("ignore:Tile has two-qubit gates")
 class TestNoiseInjectionOrdering:
     """`_inject_circuit_noise` is the only place noise ever enters a tile's
     circuit; these pin down the `before`/`after` behavior directly so a
@@ -608,8 +609,11 @@ class TestCouplerSourcedInjection:
 
         assert coupler_out.gate_args_copy() == mean_out.gate_args_copy()
 
-    def test_gate_across_an_uncoupled_pair_raises(self, four_qubit_circuit, chip: Chip):
-        """(0,0) and (2,0) are both sites but two apart, so nothing couples them."""
+    def test_gate_across_an_uncoupled_pair_is_rejected(
+        self, four_qubit_circuit, chip: Chip
+    ):
+        """(0,0) and (2,0) are both sites but two apart, so nothing couples them, and
+        a coupler-priced tile cannot be placed."""
         ruleset = Ruleset(
             injection_rules=[
                 InjectionRule(
@@ -619,10 +623,8 @@ class TestCouplerSourcedInjection:
                 )
             ]
         )
-        tile = placed(four_qubit_circuit, chip, ruleset)
-
-        with pytest.raises(ValueError, match="No coupler joins"):
-            tile.circuit
+        with pytest.raises(ValueError, match=r"\(2, 0\).*does not couple"):
+            placed(four_qubit_circuit, chip, ruleset)
 
 
 class TestSurfaceCodeCouplerNoise:

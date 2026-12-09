@@ -203,6 +203,28 @@ class TestRulesetSources:
 
         assert ruleset.rate_for(rule, [0, 1], qubits, coupler_at) == 0.5
 
+    @pytest.mark.parametrize(
+        "channel, scalar", [("DEPOLARIZE1", 4.0), ("DEPOLARIZE2", 4.8)]
+    )
+    def test_rate_for_rejects_an_over_mixing_depolarizing_rate(self, channel, scalar):
+        """Stim cannot build a detector error model past full mixing (3/4 for one
+        qubit, 15/16 for two), so such a rate must be refused where the rule is named."""
+        qubits, coupler_at = _pair()
+        rule = ChannelRule(
+            channel, "active", scalar=scalar, source="coupler", name="hot"
+        )
+
+        with pytest.raises(ValueError, match=r"'hot'.*DEPOLARIZE"):
+            Ruleset().rate_for(rule, [0, 1], qubits, coupler_at)
+
+    def test_rate_for_allows_a_flip_channel_up_to_one(self):
+        qubits, coupler_at = _pair()
+        rule = ChannelRule("X_ERROR", "active", scalar=4.0, source="coupler")
+
+        assert Ruleset().rate_for(rule, [0, 1], qubits, coupler_at) == pytest.approx(
+            0.8
+        )
+
     def test_source_can_be_removed(self):
         ruleset = Ruleset()
         ruleset.remove_source("coupler")
