@@ -29,17 +29,6 @@ jobs:
           python -m build
           twine check --strict dist/*
 
-      - name: Check the release tag names the package version
-        if: github.event_name == 'release'
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
-          if [ "$TAG" != "v$version" ]; then
-            echo "Tag $TAG does not match the package version $version"
-            exit 1
-          fi
-
       - name: Check the release tag is on main
         if: github.event_name == 'release'
         run: |

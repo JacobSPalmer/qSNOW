@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools>=77", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "qsnow"
-version = "0.1.1"
+dynamic = ["version"]
 description = "qSNOW (Simulated Noise Orchestration Workflow) - orchestrate multiple logicals with complex rule-based noise models across a grid/chip of qubits."
 readme = "README.md"
 license = "MIT"
@@ -57,6 +57,10 @@ package-dir = {"" = "src"}
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["qsnow*"]
+
+[tool.setuptools_scm]
+# PyPI and TestPyPI reject the "+g<hash>" suffix untagged builds would otherwise carry.
+local_scheme = "no-local-version"
 
 [tool.setuptools.package-data]
 "qsnow.visualize" = ["styles/*.mplstyle"]
