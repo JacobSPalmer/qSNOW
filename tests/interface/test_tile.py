@@ -5,6 +5,7 @@ import stim
 from qsnow.interface.chip import Chip
 from qsnow.interface.codes.rsc import SCTile
 from qsnow.interface.models import CSSType
+from qsnow.interface.noise import Uniform
 from qsnow.interface.presets import si1000
 from qsnow.interface.rules import ChannelRule, InjectionRule, Ruleset
 from qsnow.interface.tile import LogicalTile
@@ -702,3 +703,55 @@ class TestCopyKeepsTheSubclass:
             pass
 
         assert type(Custom(surface_code_circuit).copy()) is Custom
+
+
+def _rates_by_channel(circuit: stim.Circuit) -> dict[str, set[float]]:
+    rates: dict[str, set[float]] = {}
+    for instr in circuit.flattened():
+        if stim.gate_data(instr.name).is_noisy_gate and instr.gate_args_copy():
+            rates.setdefault(instr.name, set()).update(instr.gate_args_copy())
+    return rates
+
+
+def _site_rates(chip: Chip, p: float = 0.002) -> dict:
+    return {c: p for c in chip.grid}
+
+
+def _quilt_with_hand_set_rates() -> Chip:
+    from qsnow.interface.quilt import QuiltedChip
+
+    quilt = QuiltedChip({(0, 0): Chip(5, 5), (10, 0): Chip(5, 5)})
+    quilt.set_noise_map(_site_rates(quilt))
+    return quilt
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(
+            lambda: (c := Chip(10, 10)).generate_noise(Uniform(0.002)) or c,
+            id="generate_noise",
+        ),
+        pytest.param(
+            lambda: (c := Chip(10, 10)).set_noise_map(_site_rates(c)) or c,
+            id="set_noise_map",
+        ),
+        pytest.param(
+            lambda: Chip(10, 10, noise_map=_site_rates(Chip(10, 10))),
+            id="constructor",
+        ),
+        pytest.param(_quilt_with_hand_set_rates, id="quilt_across_a_seam"),
+    ],
+)
+def test_every_way_of_setting_site_rates_reaches_every_noise_channel(build):
+    """However a chip's site rates are set, a default SCTile on it must inject every
+    channel it prices, two-qubit gates included, at a nonzero rate. A rate path that
+    leaves couplers at zero would otherwise run two-qubit gates noise-free, silently."""
+    chip = build()
+    tile = SCTile(3)
+    assert chip.add_tile(tile, (6, 0) if chip.length > 10 else (0, 0))
+
+    rates = _rates_by_channel(tile.circuit)
+
+    assert set(rates) == {"X_ERROR", "DEPOLARIZE1", "DEPOLARIZE2"}
+    assert all(p > 0 for ps in rates.values() for p in ps)
