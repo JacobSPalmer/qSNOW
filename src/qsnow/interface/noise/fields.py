@@ -31,18 +31,18 @@ if TYPE_CHECKING:
 __all__ = [
     "P_FLOOR",
     "Center",
-    "p_bounds",
-    "skewed_target",
-    "log_skewed_target",
     "LogCenter",
-    "standardize",
-    "rank_percentiles",
-    "normal_scores",
     "blend_latents",
-    "quantile_map",
-    "scale_gaussian_contour",
-    "iid_gaussian_field",
     "correlated_gaussian_field",
+    "iid_gaussian_field",
+    "log_skewed_target",
+    "normal_scores",
+    "p_bounds",
+    "quantile_map",
+    "rank_percentiles",
+    "scale_gaussian_contour",
+    "skewed_target",
+    "standardize",
 ]
 
 Center = Literal["mean", "median"]
@@ -261,7 +261,7 @@ def correlated_gaussian_field(
 
     White Gaussian noise (`RandomGaussian(mean_, deviation, seed)`) is drawn on a chip
     padded by `slope + 1` unit cells, then box-averaged over an `SCTile(slope)` footprint
-    at every valid placement and cropped back to `chip`'s extent. The moving average is
+    at every valid placement and cropped back to `chip`'s sites. The moving average is
     what gives the landscape its correlation length (`slope`); every contour
     distribution shares it, so their peaks and valleys coincide for the same seed. The
     sampling order and the box arithmetic are part of the seeded contract and must not
@@ -299,4 +299,7 @@ def correlated_gaussian_field(
         raise RuntimeError(
             f"Correlated field left {len(missing)} site(s) uncovered (slope={slope})."
         )
-    return field
+    # The box filter runs over the chip's full extent; a chip with holes keeps only
+    # its own sites, so the marginal is fitted over real qubits.
+    sites = chip.noise_map.keys()
+    return {c: v for c, v in field.items() if c in sites}

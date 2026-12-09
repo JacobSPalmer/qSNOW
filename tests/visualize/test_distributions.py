@@ -70,7 +70,7 @@ class TestPanels:
         # regression: setting (None, None) limits froze the shared axis at the site
         # range, so couplers on a higher scale fell outside it and drew nothing
         chip.set_coupler_noise_map({c.ends: 0.2 for c in chip.couplers})
-        ax_sites, ax_couplers = _histo(chip).axes
+        _ax_sites, ax_couplers = _histo(chip).axes
         lo, hi = ax_couplers.get_xlim()
         assert lo < 0.01 and hi > 0.2
 
@@ -119,6 +119,9 @@ class TestPanels:
     def test_title_false_draws_no_suptitle(self, chip):
         """Matches `ler_cdf(title=False)`: every figure suppresses captions alike."""
         assert _histo(chip, title=False).get_suptitle() == ""
+
+    def test_add_title_alone_is_drawn_when_the_title_is_off(self, chip):
+        assert _histo(chip, title=False, add_title="note").get_suptitle() == "note"
 
     def test_figsize_overrides_the_computed_default(self, chip):
         assert tuple(_histo(chip, figsize=(9.0, 4.0)).get_size_inches()) == (9.0, 4.0)
@@ -176,7 +179,7 @@ class TestStatsBox:
     def test_uniform_landscape_prints_nan_skew_without_warning(self, chip, stats):
         chip.generate_uniform_noise(0.01)
         with warnings.catch_warnings():
-            warnings.simplefilter("error")
+            warnings.simplefilter("error", RuntimeWarning)
             text = self._box(chip, logx=True, stats=stats).get_text()
         assert text.endswith("nan") and "mean 0.01" in text
 

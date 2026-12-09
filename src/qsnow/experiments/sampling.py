@@ -7,11 +7,16 @@ than worry about the nuances of optimizing the sampling process.
 
 from __future__ import annotations
 
+import ast
 import json
 import logging
 import os
+import sys
+import tokenize
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
+from pathlib import Path
 from time import perf_counter
 from typing import Any, Dict, List, Optional
 
@@ -19,7 +24,65 @@ import sinter
 
 from qsnow.experiments.progress import PhasedProgress
 
+__all__ = [
+    "DEFAULT_SAMPLING_BATCH_SIZE",
+    "DEFAULT_TOPUP_SHOT_MULTIPLIER",
+    "ErrorFloorSampler",
+    "SamplingRun",
+]
+
 logger = logging.getLogger(__name__)
+
+
+def _has_main_guard(source: str) -> bool:
+    """Whether `source` has an `if __name__ == "__main__":` block."""
+    tests = (n.test for n in ast.walk(ast.parse(source)) if isinstance(n, ast.If))
+    return any(
+        _compares_name_to_main(node)
+        for test in tests
+        for node in ast.walk(test)
+        if isinstance(node, ast.Compare)
+    )
+
+
+def _compares_name_to_main(compare: ast.Compare) -> bool:
+    """Whether `compare` sets `__name__` against `"__main__"`, in either order."""
+    names = [compare.left, *compare.comparators]
+    return any(isinstance(n, ast.Name) and n.id == "__name__" for n in names) and any(
+        isinstance(n, ast.Constant) and n.value == "__main__" for n in names
+    )
+
+
+def _require_main_guard() -> None:
+    """Raise if the running script would be re-run by sinter's worker processes.
+
+    sinter starts its workers with `spawn`, which re-imports the main script in each
+    one. A script that samples at module level, outside `if __name__ == "__main__":`,
+    makes every worker fail while starting up, and the parent then waits forever.
+    Notebooks, the REPL and `python -c` have no script file and are unaffected, and a
+    script that cannot be read or parsed is let through.
+
+    Raises:
+        RuntimeError: If the main module is a `.py` file with no `__main__` guard.
+    """
+    path = getattr(sys.modules.get("__main__"), "__file__", None)
+    if not path or not path.endswith(".py"):
+        return
+    try:
+        with tokenize.open(path) as script:
+            source = script.read()
+        guarded = _has_main_guard(source)
+    except (OSError, SyntaxError, ValueError):
+        return
+    if not guarded:
+        raise RuntimeError(
+            f'{Path(path).name} has no `if __name__ == "__main__":` block. Sampling '
+            "starts worker processes that re-run the script, so put the code that runs "
+            "an experiment under that guard, e.g.\n\n"
+            '    if __name__ == "__main__":\n'
+            "        exp.run()\n"
+        )
+
 
 # Default number of tasks handed to a single `sinter.collect` call. Sinter recomputes an O(n) status update
 # (where n is number of circuits to sample) each time a task is completed, causing a pretty nasty scaling as
@@ -192,6 +255,7 @@ class ErrorFloorSampler:
         progress: Optional[PhasedProgress] = None,
     ) -> SamplingRun:
         """Sample every task, then top up the ones below the error floor."""
+        _require_main_guard()
         keys = [_metadata_key(t.json_metadata) for t in tasks]
         self._reject_duplicates(tasks, keys)
 
@@ -290,8 +354,6 @@ class ErrorFloorSampler:
         show_eta: bool = True,
     ):
         """Open a progress phase, or a no-op context when there is no display."""
-        from contextlib import nullcontext
-
         if progress is None:
             return nullcontext(None)
         return progress.phase(description, total=total, show_eta=show_eta)

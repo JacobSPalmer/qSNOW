@@ -1,0 +1,5 @@
+# qSNOW paper figures: Times New Roman at sizes that stay legible in a two-column layout.
+font.size: 20
+font.family: serif
+font.serif: Times New Roman, DejaVu Serif, Bitstream Vera Serif, Computer Modern Roman, New Century Schoolbook, Century Schoolbook L, Utopia, ITC Bookman, Bookman, Nimbus Roman No9 L, Times, Palatino, Charter, serif
+legend.fontsize: 18

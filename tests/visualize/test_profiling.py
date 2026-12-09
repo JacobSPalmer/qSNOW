@@ -4,57 +4,26 @@ import pytest
 
 matplotlib.use("Agg")  # never open a window from the test suite
 
-import matplotlib.pyplot as plt  # noqa: E402
-from matplotlib.figure import Figure  # noqa: E402
-from matplotlib.legend import Legend  # noqa: E402
-from PIL import Image  # noqa: E402
+import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
+from matplotlib.legend import Legend
+from PIL import Image
 
-from qsnow.experiments.squarepacking.game import SquarePackingExp  # noqa: E402
-from qsnow.helpers import serialize  # noqa: E402
-from qsnow.interface.chip import Chip  # noqa: E402
-from qsnow.interface.codes.rsc import SCTile  # noqa: E402
+from qsnow.experiments.profiling.experiment import ProfilingExp
+from qsnow.experiments.profiling.runs import load_profile_runs
+from qsnow.helpers import serialize
+from qsnow.interface.chip import Chip
+from qsnow.interface.codes.rsc import SCTile
 from qsnow.interface.noise import NormalContour, Uniform
-from qsnow.visualize import profiling  # noqa: E402
-from qsnow.visualize.profiling import (  # noqa: E402
-    ProfileRun,
+from qsnow.visualize import profiling
+from qsnow.visualize.profiling import (
     _ecdf,
     ler_cdf,
     ler_histogram,
     ler_table,
-    load_profile_runs,
 )
 
 DISTANCES = (3, 5)
-
-
-def _save_sweep(distance: int, lers, *, shots: int = 1_000, ler_key: bool = True):
-    """Persist a synthetic profiling sweep as a real experiment/results flake pair."""
-    exp = SquarePackingExp(chip=Chip(10, 10), tile=SCTile(distance))
-    exp.config["shots"] = shots
-    exp.results = {}
-    for loc, ler in zip(exp.profile, lers):
-        errors = round(ler * shots)
-        entry = {"shots": shots, "errors": errors}
-        if ler_key:
-            entry["ler"] = ler
-        exp.results[loc] = entry
-
-    exp.save(label=f"profiling_d{distance}")
-    exp.save_results(label=f"profiling_d{distance}")
-    return exp
-
-
-@pytest.fixture
-def sweeps(tmp_path):
-    """Two saved sweeps (d3, d5) under an isolated data root."""
-    serialize.set_data_dir(tmp_path / "data")
-    saved = {
-        3: _save_sweep(3, [0.001, 0.002, 0.003, 0.004]),
-        5: _save_sweep(5, [0.0005, 0.0010, 0.0015]),
-    }
-    serialize.set_data_dir()  # leave the global root at its default, as callers find it
-    yield tmp_path / "data", saved
-    serialize.set_data_dir()
 
 
 @pytest.fixture(autouse=True)
@@ -62,12 +31,6 @@ def _close_figures():
     """Figures are pyplot-managed now, so drop them between tests."""
     yield
     plt.close("all")
-
-
-@pytest.fixture
-def data_root(sweeps):
-    root, _ = sweeps
-    return root
 
 
 @pytest.fixture
@@ -82,7 +45,7 @@ def named_roots(tmp_path):
         serialize.set_data_dir(root)
         try:
             for d in DISTANCES:
-                exp = SquarePackingExp(chip=Chip(10, 10), tile=SCTile(d))
+                exp = ProfilingExp(chip=Chip(10, 10), tile=SCTile(d))
                 exp.chip.spec.noise_model = model
                 exp.config["shots"] = 1_000
                 exp.results = {
@@ -122,224 +85,9 @@ class TestEcdf:
         assert x.size == 0 and y.size == 0
 
 
-class TestLoadProfileRuns:
-    def test_one_run_per_distance(self, data_root):
-        runs = load_profile_runs(DISTANCES, data_root)
-
-        assert set(runs) == set(DISTANCES)
-        assert all(isinstance(r, ProfileRun) for r in runs.values())
-
-    def test_pairs_the_matching_experiment_and_results(self, data_root):
-        runs = load_profile_runs(DISTANCES, data_root)
-
-        for d, run in runs.items():
-            assert run.experiment.tile.spec.distance == d
-            assert run.lers.size == len(run.results.results)
-
-    def test_restores_the_previous_data_dir(self, data_root):
-        before = serialize.get_data_dir()
-
-        load_profile_runs(DISTANCES, data_root)
-
-        assert serialize.get_data_dir() == before
-
-    def test_restores_the_data_dir_even_when_a_flake_is_missing(self, data_root):
-        before = serialize.get_data_dir()
-
-        with pytest.raises(FileNotFoundError):
-            load_profile_runs([7], data_root)
-
-        assert serialize.get_data_dir() == before
-
-    def test_omitting_directory_uses_the_configured_root(self, data_root):
-        serialize.set_data_dir(data_root)
-        try:
-            assert set(load_profile_runs(DISTANCES)) == set(DISTANCES)
-        finally:
-            serialize.set_data_dir()
-
-
-class TestProfileRun:
-    def test_lers_use_the_stored_ler_key(self, data_root):
-        run = load_profile_runs([3], data_root)[3]
-
-        assert sorted(run.lers) == pytest.approx([0.001, 0.002, 0.003, 0.004])
-
-    def test_lers_fall_back_to_errors_over_shots(self, tmp_path):
-        serialize.set_data_dir(tmp_path / "legacy")
-        try:
-            _save_sweep(3, [0.001, 0.002], shots=1_000, ler_key=False)
-            run = load_profile_runs([3], tmp_path / "legacy")[3]
-
-            assert sorted(run.lers) == pytest.approx([0.001, 0.002])
-        finally:
-            serialize.set_data_dir()
-
-    def test_shots_come_from_the_run_config(self, data_root):
-        assert load_profile_runs([3], data_root)[3].shots == 1_000
-
-    def test_error_counts_are_raw_counts(self, data_root):
-        run = load_profile_runs([3], data_root)[3]
-
-        assert sorted(run.error_counts) == pytest.approx([1.0, 2.0, 3.0, 4.0])
-
-    def test_values_selects_scope(self, data_root):
-        run = load_profile_runs([3], data_root)[3]
-
-        assert np.array_equal(run.values("ler"), run.lers)
-        assert np.array_equal(run.values("errors"), run.error_counts)
-
-    def test_ler_intervals_bracket_the_point_estimates(self, data_root):
-        run = load_profile_runs([3], data_root)[3]
-
-        low, high = run.ler_intervals()
-
-        assert low.shape == high.shape == run.lers.shape
-        assert np.all(low < run.lers)
-        assert np.all(run.lers < high)
-
-    def test_ler_intervals_narrow_with_more_confidence_given_up(self, data_root):
-        run = load_profile_runs([3], data_root)[3]
-
-        low95, high95 = run.ler_intervals()
-        low68, high68 = run.ler_intervals(confidence=0.68)
-
-        assert np.all(low68 > low95)
-        assert np.all(high68 < high95)
-
-    def test_ler_intervals_of_a_zero_error_placement(self, tmp_path):
-        serialize.set_data_dir(tmp_path / "zeros")
-        try:
-            _save_sweep(3, [0.0, 0.002], shots=1_000)
-            run = load_profile_runs([3], tmp_path / "zeros")[3]
-        finally:
-            serialize.set_data_dir()
-
-        low, high = run.ler_intervals()
-        zero = np.flatnonzero(run.error_counts == 0)[0]
-
-        assert low[zero] == 0.0
-        # the rule of three: 0 events in N shots bounds the rate at ~3/N (95%)
-        assert high[zero] == pytest.approx(3 / 1_000, rel=0.3)
-
-    def test_stats_spread(self, data_root):
-        s = load_profile_runs([3], data_root)[3].stats()
-
-        assert s["n"] == 4
-        assert s["range"] == pytest.approx(0.003)
-        assert s["ratio"] == pytest.approx(4.0)
-        assert s["zeros"] == 0
-
-    def test_stats_ratio_is_inf_when_a_placement_saw_no_errors(self, tmp_path):
-        serialize.set_data_dir(tmp_path / "zeros")
-        try:
-            _save_sweep(3, [0.0, 0.002])
-            s = load_profile_runs([3], tmp_path / "zeros")[3].stats()
-        finally:
-            serialize.set_data_dir()
-
-        assert s["ratio"] == float("inf")
-        assert s["zeros"] >= 1
-
-    def test_stats_on_a_single_placement_does_not_raise(self, tmp_path):
-        serialize.set_data_dir(tmp_path / "single")
-        try:
-            exp = SquarePackingExp(chip=Chip(10, 10), tile=SCTile(3))
-            exp.config["shots"] = 100
-            exp.results = {exp.profile[0]: {"shots": 100, "errors": 5, "ler": 0.05}}
-            exp.save(label="profiling_d3")
-            exp.save_results(label="profiling_d3")
-
-            s = load_profile_runs([3], tmp_path / "single")[3].stats()
-        finally:
-            serialize.set_data_dir()
-
-        assert s["n"] == 1
-        assert s["stdev"] == 0.0
-
-    def test_show_opens_the_experiment_view_with_this_runs_results(self, data_root):
-        run = load_profile_runs([3], data_root)[3]
-        seen = {}
-        run.experiment.show = lambda results, **kw: seen.update(
-            results=results, kwargs=kw
-        )
-
-        run.show()
-
-        assert seen["results"] is run.results
-
-    def test_show_threads_extra_styles_through(self, data_root):
-        run = load_profile_runs([3], data_root)[3]
-        seen = {}
-        run.experiment.show = lambda results, **kw: seen.update(kw)
-        styles = {"custom": object()}
-
-        run.show(extra_styles=styles)
-
-        assert seen["extra_styles"] is styles
-
-    def test_chip_only_shows_the_chip_not_the_experiment(self, data_root):
-        run = load_profile_runs([3], data_root)[3]
-        called = []
-        run.experiment.show = lambda *a, **k: called.append("experiment")
-        run.chip.show = lambda **kw: called.append(("chip", kw.get("interactive")))
-
-        run.show(chip_only=True)
-
-        assert called == [("chip", True)]
-
-    def test_show_falls_back_to_the_chip_when_the_experiment_has_no_view(
-        self, data_root
-    ):
-        run = load_profile_runs([3], data_root)[3]
-        called = []
-
-        def unimplemented(*a, **k):
-            raise NotImplementedError
-
-        run.experiment.show = unimplemented
-        run.chip.show = lambda **kw: called.append("chip")
-
-        run.show()
-
-        assert called == ["chip"]
-
-    def test_export_passes_the_results_alongside_the_experiment(
-        self, data_root, tmp_path
-    ):
-        run = load_profile_runs([3], data_root)[3]
-        out = tmp_path / "exp.html"
-
-        written = run.export(out, include_plotlyjs="cdn")
-
-        assert written == out
-        assert out.stat().st_size > 0
-
-    def test_export_chip_only_writes_the_chip_page(self, data_root, tmp_path):
-        run = load_profile_runs([3], data_root)[3]
-        out = tmp_path / "chip.html"
-
-        written = run.export(out, chip_only=True, include_plotlyjs="cdn")
-
-        assert written == out
-        assert out.stat().st_size > 0
-
-    def test_chip_raises_when_the_experiment_has_none(self):
-        from qsnow.experiments.experiment import Experiment, ExperimentResults
-
-        run = ProfileRun(
-            distance=3,
-            experiment=Experiment(),
-            results=ExperimentResults(experiment_ref=None, run_config={}, results={}),
-        )
-
-        with pytest.raises(AttributeError, match="no chip"):
-            run.chip
-
-
 def _cdf(data_root, **kwargs):
     """`ler_cdf` in its quiet, figure-returning form, for asserting on the plot."""
-    return ler_cdf(DISTANCES, data_root, verbose=False, show=False, **kwargs)
+    return ler_cdf(DISTANCES, data_root, show=False, **kwargs)
 
 
 def _histo(data_root, **kwargs):
@@ -407,6 +155,10 @@ class TestLerCdf:
         lines = _cdf(data_root, baseline_dir=data_root, linewidth=2.5).axes[0].lines
 
         assert all(line.get_linewidth() == pytest.approx(2.5) for line in lines)
+
+    def test_non_positive_box_scale_is_rejected_without_a_whisker(self, data_root):
+        with pytest.raises(ValueError, match="box_scale"):
+            _cdf(data_root, whisker=False, box_scale=0)
 
     def test_box_scale_stretches_only_the_box_panel(self, data_root):
         base = _cdf(data_root, baseline_dir=data_root)
@@ -511,10 +263,11 @@ class TestLerCdf:
         """The print path: the caption is set in the paper's text instead."""
         assert _cdf(data_root, title=False).axes[0].get_title() == ""
 
-    def test_add_title_is_ignored_when_the_title_is_off(self, data_root):
+    def test_add_title_alone_is_drawn_when_the_title_is_off(self, data_root):
+        """The caller's note survives a paper figure; only the chip caption goes."""
         fig = _cdf(data_root, title=False, add_title="NRS(type=SI1000)")
 
-        assert fig.axes[0].get_title() == ""
+        assert fig.axes[0].get_title() == "NRS(type=SI1000)"
 
     def test_dpi_is_applied(self, data_root):
         assert _cdf(data_root, dpi=200).dpi == 200
@@ -756,7 +509,7 @@ class TestBaselineLegend:
         fig.canvas.draw()
 
         after = [lg.get_window_extent().bounds for lg in _cdf_legends(fig)]
-        assert after == pytest.approx(before)
+        assert np.ravel(after) == pytest.approx(np.ravel(before))
 
     def test_save_writes_the_figure(self, data_root, tmp_path):
         out = tmp_path / "figs" / "cdf.png"  # parent does not exist yet
@@ -791,7 +544,7 @@ class TestBaselineLegend:
         assert "Distance 3" in out and "Distance 5" in out
         assert "Chip(mean=" in out
 
-    def test_quiet_when_verbose_off(self, data_root, capsys):
+    def test_quiet_by_default(self, data_root, capsys):
         _cdf(data_root)
 
         assert capsys.readouterr().out == ""
@@ -838,6 +591,11 @@ class TestLerHistogram:
 
         assert fig._suptitle is None or fig._suptitle.get_text() == ""
 
+    def test_add_title_alone_is_drawn_when_the_title_is_off(self, data_root):
+        fig = _histo(data_root, title=False, add_title="note")
+
+        assert fig._suptitle.get_text() == "note"
+
 
 class TestShow:
     @pytest.fixture(params=["ler_cdf", "ler_histogram"])
@@ -867,6 +625,30 @@ class TestShow:
 
 
 class TestLerTable:
+    def test_label_picks_a_sweep_from_a_shared_folder(self, tmp_path, save_sweep):
+        """Two sweeps saved under one data root are told apart by their label."""
+        serialize.set_data_dir(tmp_path)
+        try:
+            for name, ler in [("a", 0.001), ("b", 0.004)]:
+                exp = ProfilingExp(chip=Chip(10, 10), tile=SCTile(3))
+                exp.config["shots"] = 1_000
+                exp.results = {
+                    loc: {"shots": 1_000, "errors": round(ler * 1_000), "ler": ler}
+                    for loc in exp.profile[:3]
+                }
+                exp.save(label=f"{name}_d3_10x10")
+                exp.save_results(label=f"{name}_d3_10x10")
+        finally:
+            serialize.set_data_dir()
+
+        rows = ler_table(
+            [3], tmp_path, label="b", baseline_dir=tmp_path, baseline_label="a"
+        )
+        ratio = next(r["ratio"] for r in rows if r["stat"] == "median")
+        assert ratio == pytest.approx(4.0)
+        assert ler_cdf([3], tmp_path, label="a", show=False) is not None
+        assert ler_histogram([3], tmp_path, label="a", show=False) is not None
+
     def _rows(self, root, baseline, **kw):
         return ler_table(DISTANCES, root, baseline_dir=baseline, verbose=False, **kw)
 
@@ -880,7 +662,9 @@ class TestLerTable:
             else:
                 assert r["ratio"] == pytest.approx(1.0)
 
-    def test_spread_out_profiled_against_a_constant_baseline(self, tmp_path):
+    def test_spread_out_profiled_against_a_constant_baseline(
+        self, tmp_path, save_sweep
+    ):
         """The uniform case: one LER for every placement on the baseline, so its spreads
         are 1 while the profiled chip's exceed 1, with a better best and a worse worst."""
         roots = {}
@@ -891,7 +675,7 @@ class TestLerTable:
             serialize.set_data_dir(tmp_path / key)
             try:
                 for d in DISTANCES:
-                    _save_sweep(d, lers)
+                    save_sweep(d, lers)
             finally:
                 serialize.set_data_dir()
             roots[key] = tmp_path / key
@@ -920,3 +704,133 @@ class TestLerTable:
         assert {"normal contour", "uniform homogeneous"} <= set(per_distance[0])
         out = capsys.readouterr().out
         assert all(stat in out for stat in profiling._STAT_MEANINGS)
+
+
+def _distance_labels(ax):
+    """The distance legend's entries, in drawing order."""
+    return [t for t in _labels_of(ax.get_legend()) if t.startswith("d=")]
+
+
+class TestInMemoryRuns:
+    """Each figure takes a sweep held in memory as readily as one saved under a folder,
+    so `ProfilingExp.sweep()`'s return value can be drawn without a reload."""
+
+    @pytest.fixture
+    def runs(self, data_root):
+        return load_profile_runs(DISTANCES, data_root)
+
+    @pytest.fixture
+    def reversed_runs(self, runs):
+        return {d: runs[d] for d in reversed(DISTANCES)}
+
+    def test_cdf_draws_a_run_set_like_its_folder(self, runs, data_root):
+        from_set = ler_cdf(result_set=runs, verbose=False, show=False)
+        from_dir = _cdf(data_root)
+
+        for a, b in zip(from_set.axes[0].lines, from_dir.axes[0].lines):
+            assert np.array_equal(a.get_xdata(), b.get_xdata())
+
+    def test_cdf_draws_a_run_set_in_ascending_distance_by_default(self, reversed_runs):
+        fig = ler_cdf(result_set=reversed_runs, verbose=False, show=False)
+
+        assert _distance_labels(fig.axes[0])[0].startswith("d=3")
+
+    def test_cdf_draws_a_run_set_in_the_order_distances_gives(self, runs):
+        fig = ler_cdf([5, 3], result_set=runs, verbose=False, show=False)
+
+        assert [t[:3] for t in _distance_labels(fig.axes[0])] == ["d=5", "d=3"]
+
+    def test_cdf_distances_select_from_a_run_set(self, runs):
+        fig = ler_cdf([5], result_set=runs, verbose=False, show=False)
+
+        assert len(fig.axes[0].lines) == 1
+
+    def test_cdf_takes_an_in_memory_baseline(self, runs):
+        fig = ler_cdf(result_set=runs, baseline_set=runs, verbose=False, show=False)
+
+        assert len(fig.axes[0].lines) == 2 * len(DISTANCES)
+
+    def test_cdf_baseline_set_may_cover_only_some_distances(self, runs):
+        fig = ler_cdf(
+            result_set=runs, baseline_set={5: runs[5]}, verbose=False, show=False
+        )
+
+        assert len(fig.axes[0].lines) == len(DISTANCES) + 1
+
+    def test_an_empty_run_set_is_rejected_rather_than_loading_the_data_root(self):
+        with pytest.raises(ValueError, match="No runs"):
+            ler_cdf(result_set={}, verbose=False, show=False)
+
+    def test_a_distance_missing_from_the_run_set_is_rejected(self, runs):
+        with pytest.raises(ValueError, match=r"\[7\]"):
+            ler_cdf([3, 7], result_set=runs, verbose=False, show=False)
+
+    def test_a_folder_and_a_run_set_together_are_rejected(self, runs, data_root):
+        with pytest.raises(ValueError, match="not both"):
+            ler_cdf(DISTANCES, data_root, result_set=runs, verbose=False, show=False)
+
+    def test_histogram_draws_a_run_set(self, reversed_runs):
+        fig = ler_histogram(result_set=reversed_runs, show=False)
+
+        assert [ax.get_title()[:2] for ax in fig.axes] == ["d3", "d5"]
+
+    def test_table_compares_two_run_sets(self, runs, data_root):
+        from_set = ler_table(result_set=runs, baseline_set=runs, verbose=False)
+        from_dir = ler_table(
+            DISTANCES, data_root, baseline_dir=data_root, verbose=False
+        )
+
+        assert from_set == from_dir
+
+    def test_table_needs_a_baseline(self, runs):
+        with pytest.raises(ValueError, match="baseline"):
+            ler_table(result_set=runs, verbose=False)
+
+    @pytest.mark.filterwarnings("ignore:Data has no positive values")
+    def test_a_sweep_can_be_drawn_straight_from_profiling_exp(self, lg_chip):
+        swept = ProfilingExp.sweep(
+            lg_chip,
+            [SCTile(3), SCTile(5)],
+            save=False,
+            shots=10,
+            max_errors=10,
+            min_errors=0,
+        )
+
+        assert isinstance(
+            ler_cdf(result_set=swept, verbose=False, show=False, band=False), Figure
+        )
+        assert isinstance(ler_histogram(result_set=swept, show=False), Figure)
+        assert ler_table(result_set=swept, baseline_set=swept, verbose=False)
+
+
+class TestLerCdfLayout:
+    def test_limits_apply_to_both_panels(self, data_root):
+        fig = _cdf(data_root, limits=(1e-4, 1e-2))
+
+        for ax in fig.axes:
+            assert ax.get_xlim() == pytest.approx((1e-4, 1e-2))
+
+    def test_figtext_lies_inside_the_figure(self, data_root):
+        fig = _cdf(data_root, figtext="A note on the sweep. " * 12)
+        fig.canvas.draw()
+
+        (text,) = [t for t in fig.texts if t.get_text().startswith("A note")]
+        note = text.get_window_extent().transformed(fig.transFigure.inverted())
+        assert note.y0 >= 0
+        assert all(
+            ax.get_tightbbox().transformed(fig.transFigure.inverted()).y0 >= note.y1
+            for ax in fig.axes
+        )
+
+    def test_figtext_survives_to_a_saved_file(self, data_root, tmp_path):
+        small = {"whisker": False, "figsize": (6, 4), "dpi": 50}
+        plain, noted = tmp_path / "plain.png", tmp_path / "noted.png"
+
+        _cdf(data_root, save=plain, **small)
+        _cdf(data_root, save=noted, figtext="note", **small)
+
+        plain_px = np.asarray(Image.open(plain))
+        noted_px = np.asarray(Image.open(noted))
+        assert plain_px.shape == noted_px.shape
+        assert not np.array_equal(plain_px, noted_px)

@@ -8,6 +8,11 @@ from typing import Any, Optional, TypeVar
 
 from tqdm.auto import tqdm
 
+__all__ = [
+    "Phase",
+    "PhasedProgress",
+]
+
 T = TypeVar("T")
 
 # tqdm's default bar layout, minus the ``<{remaining}`` ETA estimate. Used for a
@@ -159,18 +164,14 @@ class PhasedProgress:
             )
         try:
             yield Phase(row, bar)
-        except BaseException:
+            if not row.finished:
+                row.total = row.completed
+                if bar is not None:
+                    bar.total = row.completed
+                    bar.refresh()
+        finally:
             if bar is not None:
                 bar.close()
-            raise
-
-        if not row.finished:
-            row.total = row.completed
-            if bar is not None:
-                bar.total = row.completed
-                bar.refresh()
-        if bar is not None:
-            bar.close()
 
     def track(
         self,

@@ -17,3 +17,5 @@ notebooks/
 .jupyter
 .jupyter_ystore.db
 writeups/
+# default export root (qsnow.helpers.paths.get_data_dir)
+qsnow_data/

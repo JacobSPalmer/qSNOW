@@ -1,354 +1,151 @@
 """
 JSON import/export for qSNOW objects as flakes.
 
-All qSNOW objects support exporting as .flake files, which is a serialized qSNOW configuration
-file containing all relevant attributes and information used to 1:1 regenerate the qSNOW object.
+A flake (`.flake`) is a human-readable JSON file holding everything needed to rebuild
+a qSNOW object with the exact same setup, so other tooling or pipelines can read it
+without depending on qSNOW itself.
 
-The qSNOW serialization library supports round-tripping (1:1 import-export) of `Chip`, `LogicalTile`
-(and code subclasses like `SCTile`), `SquarePackingExp`, and the generic `Experiment` through JSON
-files (.flake) files, capturing everything needed to rebuild the object with the exact same setup:
+`Chip`, `QuiltedChip`, `LogicalTile` (and code subclasses like `SCTile`),
+`ProfilingExp` and the generic `Experiment` all round-trip through flakes:
 
     from qsnow.helpers.serialize import export_flake, import_flake, import_latest
 
-    export_flake(chip)                      # -> data/chips/chip_5x5_<timestamp>.flake
-    export_flake(tile)                      # -> data/tiles/tile_rsc_memory_z_d3_<timestamp>.flake
-    export_flake(experiment, label='exp1')  # -> data/experiment/
-    chip = import_latest("chip")            # newest matching export
-    chip = import_flake("data/chips/chip_5x5_2026-07-10_12-00-00.flake")
-    export_flake(chip, "somewhere/else.flake")  # explicit path still works, but will not use default naming scheme
+    export_flake(chip)                # -> qsnow_data/chips/chip_5x5_<timestamp>.flake
+    export_flake(quilt)               # -> qsnow_data/chips/quilt_10x5_<timestamp>.flake
+    export_flake(tile)                # -> qsnow_data/tiles/tile_rsc_memory_z_d3_<timestamp>.flake
+    export_flake(exp, label="exp1")   # -> qsnow_data/experiments/experiment_exp1_<timestamp>.flake
+    chip = import_latest("chip")      # newest matching export
+    chip = import_flake("qsnow_data/chips/chip_5x5_2026-07-10_12-00-00.flake")
+    export_flake(chip, "somewhere/else.flake")  # explicit path, no default naming
+
+Auto-named exports go under the data root, `qsnow_data/` in the working directory
+unless `QSNOW_DATA_DIR` or `set_data_dir` names another (see `get_data_dir`).
+
+Exports made within the same second are kept apart by a counter after the timestamp
+(`..._12-00-00_1.flake`), so an auto-named export never overwrites another.
 
 Notes:
-  - Chip qubit statuses/types are not stored directly; they are re-derived by
-    re-placing each tile via `chip.add_tile()`, which is how they were set
-    originally.
-  - Tile circuits are stored as Stim program text from `tile.base_circuit`
-    (initial shift already baked in), so the spec's callables (`generator`,
-    `initial_shift_fn`) are not serialized.
-  - Every object's `Tag` (name/desc/metadata) round-trips; tiles additionally
-    carry a `TileSpec` which contains tile-specific information. Specifically,
-    the arguements to the generator/generation function that produced the underlying
-    tile are passed here and used to regenerate the flake upon import.
-  - Chips carry a `ChipSpec`: the `NoiseDistribution` that produced the site rates
-    (stored as its `as_dict()` record: name, parameters, seed), the coupler derivation
-    mode, and (v5/v6) the coupler distribution plus the correlation it was applied
-    with, None while the couplers are derived or hand-set. Before v4 the first two
-    lived in `tag.metadata`; the v3->v4 migration lifts them out. v6 replaced the
-    name-and-dict record with distribution objects (same flat shape on disk); v7
-    renamed the "derived contour" record to "normal contour" to match `NormalContour`.
   - Ruleset injection rules are fully serialized and restored on every tile type,
     code subclasses included. Custom triggers/filters/sources (beyond the built-in
     defaults) hold arbitrary callables and cannot be serialized; a warning is
-    raised if any are present at export (the handling of serializing arbitrary
-    callables is a TODO feature down the line when i have time to circle back)
+    raised if any are present at export.
   - Code subclasses (e.g. `SCTile`) are rebuilt through their own constructor
     using the spec's `generator_args`; `tile_from_dict` then restores the stored
     tag and ruleset on top. Additional subclasses are registered with
     `register_tile_type()` and get the same treatment.
-  - Exports are stamped with `format_version`; older flakes are upgraded in
-    memory on import if the exist within the default data configuration file.
-
-Any change to an export's structure must:
-    1. Bump FORMAT_VERSION,
-    2. Register a matching `@_migration` step, and
-    3. Check in a new golden fixture under tests/helpers/fixtures/ (see the migration section).
+  - Exports are stamped with a MAJOR.MINOR.PATCH `format_version` and the qsnow
+    release that wrote them (`written_by`); older flakes are upgraded in memory on
+    import. Versioning and every migration live in `qsnow.helpers.migrations`, which
+    also lists what an export-structure change must do.
 """
 
 from __future__ import annotations
 
 import json
-import os
-from collections.abc import Callable
-from datetime import datetime
-from logging import getLogger
+import logging
+from collections.abc import Callable, Hashable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 from warnings import warn
 
 from stim import Circuit
 
-logger = getLogger(__name__)
-
-import logging
-
 from qsnow.experiments.experiment import Experiment, ExperimentResults
-from qsnow.experiments.squarepacking.game import SquarePackingExp
+from qsnow.experiments.profiling.experiment import ProfilingExp
+from qsnow.helpers.migrations import _export_stamp, _is_tile_record, _migrate
+from qsnow.helpers.paths import (
+    claim_stamped_path,
+    export_order,
+    flake_ref,
+    get_data_dir,
+    resolve_flake_ref,
+    set_data_dir,
+)
 from qsnow.interface.chip import Chip, LogicalTile
 from qsnow.interface.codes.rsc import SCTile
-from qsnow.interface.lattice import CHECKERBOARD, lattice_by_name
+from qsnow.interface.lattice import lattice_by_name
 from qsnow.interface.models import ChipSpec, Coord, CouplerKey, Tag, TileSpec
 from qsnow.interface.noise import NoiseDistribution
+from qsnow.interface.quilt import QuiltedChip
 from qsnow.interface.rules import (
-    _DEFAULT_FILTERS,
-    _DEFAULT_SOURCES,
-    _DEFAULT_TRIGGERS,
     ChannelRule,
     InjectionRule,
     Ruleset,
 )
 
+__all__ = [
+    "chip_from_dict",
+    "chip_spec_from_dict",
+    "chip_spec_to_dict",
+    "chip_to_dict",
+    "experiment_from_dict",
+    "experiment_to_dict",
+    "export_flake",
+    "export_results",
+    "from_dict",
+    "get_data_dir",
+    "import_experiment",
+    "import_flake",
+    "import_latest",
+    "latest_results",
+    "list_exports",
+    "profiling_exp_from_dict",
+    "profiling_exp_to_dict",
+    "quilt_from_dict",
+    "quilt_to_dict",
+    "register_tile_type",
+    "results_from_dict",
+    "results_to_dict",
+    "ruleset_from_dict",
+    "ruleset_to_dict",
+    "set_data_dir",
+    "spec_from_dict",
+    "spec_to_dict",
+    "summarize_exports",
+    "tag_from_dict",
+    "tag_to_dict",
+    "tile_from_dict",
+    "tile_to_dict",
+    "to_dict",
+]
+
 logger = logging.getLogger(__name__)
 
-FORMAT_VERSION = 7
 
-# ------------------------------------------------------------------
-# Format versioning / migrations
-# ------------------------------------------------------------------
+def _write_flake(
+    obj: Any,
+    path: Optional[Union[str, Path]],
+    name: str,
+    build: Callable[[Path], Dict],
+    indent: Optional[int],
+) -> Path:
+    """Write `build(path)` to `path` as JSON and return `path`.
 
-# NOTE - Every exported dict is stamped with 'format_version'. When an export's
-# structure changes, bump FORMAT_VERSION by one and register a @_migration(N)
-# step that upgrades a dict from version N to N+1 (branching on the dict's
-# '__qsnow__' kind if the change only affects one object type), and check in a
-# new golden fixture under tests/helpers/fixtures/. Old files are upgraded in
-# memory on import, one step at a time, and are never rewritten on disk.
+    The JSON is rendered before the file is opened, so a failed export never leaves
+    a truncated flake behind.
 
-
-# TODO - move migrations to seperate folder, similar to the setup for the PHP Laravel model migrations (1 migration -> 1 file perhaps)
-_MIGRATIONS: Dict[int, Callable[[Dict], Dict]] = {}
-
-
-def _migration(from_version: int):
-    """Decorator registering an upgrade step from `from_version` to `from_version + 1`."""
-
-    def register(fn: Callable[[Dict], Dict]) -> Callable[[Dict], Dict]:
-        _MIGRATIONS[from_version] = fn
-        return fn
-
-    return register
-
-
-# TODO - migrate to add date to each file as a 'created' attr
-
-# NOTE - This migration process is necessary so that when (inevitably) some sort of attribute change takes place the serialize function doesn't shit the bed
-#        Below is a demo patch as if
-#   @_migration(1)
-#   def _demo(data: Dict) -> Dict:
-#       """v2 changed chip 'noise' values from a bare p float to {'p', 'scale'}."""
-#       if data.get("__qsnow__") == "Chip":
-#           data["noise"] = {k: {"p": p, "scale": 1.0} for k, p in data["noise"].items()}
-#       return data
-
-
-@_migration(1)
-def _v1_to_v2(data: Dict) -> Dict:
-    """v2 records the lattice a chip/tile is laid out on; everything before it was
-    implicitly a checkerboard.
-
-    Tiles are discriminated by 'base_circuit' rather than '__qsnow__' because tile
-    dicts carry arbitrary subclass names there.
+    Args:
+        obj: The object being exported; picks the data subfolder of an auto-named path.
+        path: Where to write. None claims `<name>_<timestamp>.flake` under the data
+            root with `claim_stamped_path`, which is removed again if building fails.
+        name: The auto-named file's name before the timestamp.
+        build: Makes the flake dict; given `path` so it can name files relative to it.
+        indent: Passed to `json.dumps`.
     """
-    if data.get("__qsnow__") == "Chip" or "base_circuit" in data:
-        data.setdefault("lattice", CHECKERBOARD.name)
-    return data
-
-
-@_migration(2)
-def _v2_to_v3(data: Dict) -> Dict:
-    """v3 records per-coupler error rates; before it, two-qubit noise was always the mean
-    of a gate's two endpoint qubits.
-
-    Left empty rather than derived here: the migration sees only the dict, and the import
-    derives couplers from the restored qubit noise when this map is empty - which
-    reproduces the pre-v3 rates exactly.
-    """
-    if data.get("__qsnow__") == "Chip":
-        data.setdefault("couplers", {})
-    return data
-
-
-@_migration(3)
-def _v3_to_v4(data: Dict) -> Dict:
-    """v4 moves the noise-model record and coupler derivation mode out of
-    `tag.metadata` into a typed `spec`, so code no longer branches on free-form
-    annotation. Pre-v4 chips wrote `noise_model` and `coupler_model` into metadata;
-    both are lifted out here and removed, so a migrated chip carries them once.
-    """
-    if data.get("__qsnow__") == "Chip":
-        metadata = data.get("tag", {}).get("metadata", {})
-        noise_model = metadata.pop("noise_model", None)
-        coupler_model = metadata.pop("coupler_model", None) or {}
-        data.setdefault(
-            "spec",
-            {
-                "noise_model": noise_model,
-                "coupler_mode": coupler_model.get("mode", "mean"),
-            },
-        )
-    return data
-
-
-@_migration(4)
-def _v4_to_v5(data: Dict) -> Dict:
-    """v5 adds `spec.coupler_model`, the coupler generator record. A v4 chip never had
-    one, so the field is absent, which `ChipSpec` reads as "derived from endpoints"."""
-    if data.get("__qsnow__") == "Chip":
-        data.setdefault("spec", {}).setdefault("coupler_model", None)
-    return data
-
-
-@_migration(5)
-def _v5_to_v6(data: Dict) -> Dict:
-    """v6 records noise as `NoiseDistribution` objects. Two v5 records need renaming
-    to match their classes: the coupler record "correlated contour" is `SkewContour`
-    applied with a correlation, which now lives in `spec.coupler_correlation`; and
-    "uniform random" spelled its bounds `range`, now `bounds`."""
-    if data.get("__qsnow__") == "Chip":
-        spec = data.setdefault("spec", {})
-        spec.setdefault("coupler_correlation", None)
-        coupler_model = spec.get("coupler_model")
-        if coupler_model and coupler_model.get("name") == "correlated contour":
-            coupler_model["name"] = "skewed contour"
-            spec["coupler_correlation"] = coupler_model.pop("correlation", None)
-        noise_model = spec.get("noise_model")
-        if (
-            noise_model
-            and noise_model.get("name") == "uniform random"
-            and "range" in noise_model
-        ):
-            noise_model["bounds"] = noise_model.pop("range")
-    return data
-
-
-@_migration(6)
-def _v6_to_v7(data: Dict) -> Dict:
-    """v7 renames the "derived contour" record to "normal contour", matching the
-    `NormalContour` class and its `normal-contour` CLI flag.
-
-    "Derived" already means "follows its endpoints" for couplers, so the old name read
-    as a coupler mode rather than as the normal-marginal member of the contour family
-    (`NormalContour`/`SkewContour`/`LogSkewContour`). Both the site and the coupler
-    record can hold it.
-    """
-    if data.get("__qsnow__") == "Chip":
-        spec = data.get("spec", {})
-        for key in ("noise_model", "coupler_model"):
-            record = spec.get(key)
-            if record and record.get("name") == "derived contour":
-                record["name"] = "normal contour"
-    return data
-
-
-def _migrate(data: Dict) -> Dict:
-    """Upgrade a persisted dict to the current FORMAT_VERSION before deserialization."""
-    version = data.get("format_version", 1)  # earliest exports are v1
-    if version > FORMAT_VERSION:
-        raise ValueError(
-            f"Export uses format v{version}, newer than this qSNOW install (v{FORMAT_VERSION}). "
-            f"Upgrade qsnow to import this file."
-        )
-    while version < FORMAT_VERSION:
-        data = _MIGRATIONS[version](data)
-        version += 1
-        data["format_version"] = version
-    return data
-
-
-def _find_repo_root() -> Path:
-    """Locate the repository root so `data/` is stable regardless of the caller's cwd."""
-    for parent in [Path.cwd(), *Path.cwd().parents]:
-        if (parent / ".git").exists() or (parent / "pyproject.toml").exists():
-            return parent
-    # cwd is outside the repo; fall back to the source layout (src/qsnow/helpers -> root)
-    return Path(__file__).resolve().parents[3]
-
-
-# TODO - consider moving this to platform specific cache location (like .)
-# TODO - move the default to be a part of the package-wide configuration file when refactoring for package distribution
-# Default export root: `data/` at the repo root. Override with set_data_dir()
-# for tests, notebooks, or an absolute location.
-_DEFAULT_DATA_DIR = _find_repo_root() / "data"
-_DATA_DIR = _DEFAULT_DATA_DIR
-
-_TIMESTAMP_FORMAT = "%Y-%m-%d_%H-%M-%S"
-
-
-def get_timestamp(format: str = _TIMESTAMP_FORMAT) -> str:
-    return datetime.now().strftime(format)
-
-
-def set_data_dir(path: Optional[Union[str, Path]] = None) -> None:
-    """
-    Change the root folder used for automatic export paths.
-    Call with no argument to restore the default (`data/` at the repo root).
-    """
-    global _DATA_DIR
-    _DATA_DIR = Path(path) if path is not None else _DEFAULT_DATA_DIR
-    logger.info(f"Data directory set to {_DATA_DIR}.")
-
-
-def get_data_dir() -> Path:
-    """
-    The current root folder used for automatic export paths.
-    """
-    return _DATA_DIR
-
-
-def flake_ref(target: Union[str, Path], relative_to: Optional[Union[str, Path]]) -> str:
-    """
-    How one flake names another on disk: a path relative to the referring flake's
-    own directory (just the filename in the usual layout, where a setup and its
-    results are siblings under `experiments/`), so a data folder can be moved or
-    renamed as a unit without breaking the link. When the referring flake has no
-    location yet, the target is named absolutely, which is the only thing that
-    still resolves. `resolve_flake_ref` is the inverse.
-    """
-    target = Path(target).resolve()
-    if relative_to is None:
-        return str(target)
-    return os.path.relpath(target, Path(relative_to).resolve().parent)
-
-
-def resolve_flake_ref(ref: str, relative_to: Optional[Union[str, Path]]) -> Path:
-    """The path a `flake_ref` written into the flake at `relative_to` points at."""
-    path = Path(ref)
-    if path.is_absolute() or relative_to is None:
-        return path
-    return Path(relative_to).parent / path
-
-
-def _subfolder(obj: Any) -> str:
-    match obj:
-        case Chip():
-            return "chips"
-        case LogicalTile():
-            return "tiles"
-        case SquarePackingExp() | Experiment():
-            return "experiments"
-        case _:
-            raise TypeError(f"Cannot serialize object of type {type(obj).__name__}.")
-
-
-def _prefix(obj: Any) -> str:
-    """
-    Object-kind prefix that starts every auto-generated filename.
-    """
-    match obj:
-        case Chip():
-            return "chip"
-        case LogicalTile():
-            return "tile"
-        case SquarePackingExp() | Experiment():
-            return "experiment"
-        case _:
-            raise TypeError(f"Cannot serialize object of type {type(obj).__name__}.")
-
-
-def _label(obj: Any) -> str:
-    """
-    Default descriptor/name used when no explicit label is given.
-    """
-    match obj:
-        case Chip():
-            return f"{obj.unit_dims[0]}x{obj.unit_dims[1]}"
-        case LogicalTile():
-            return obj.tag.name or obj.spec.tile_type or type(obj).__name__.lower()
-        case SquarePackingExp():
-            return (
-                f"squarepacking_{obj.tile.tag.name or type(obj.tile).__name__.lower()}"
-            )
-        case Experiment():
-            return type(obj).__name__.lower()
-        case _:
-            raise TypeError(f"Cannot serialize object of type {type(obj).__name__}.")
+    claimed = path is None
+    if claimed:
+        path = claim_stamped_path(get_data_dir() / _kind(obj).folder, name)
+    path = Path(path)
+    try:
+        text = json.dumps(build(path), indent=indent)
+    except BaseException:
+        if claimed:
+            path.unlink(missing_ok=True)
+        raise
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
 
 
 # TODO - add docstrings to public functions (and relevant private functions if appropriate)
@@ -359,7 +156,7 @@ def _label(obj: Any) -> str:
 
 
 def _coord_to_key(coord: Coord) -> str:
-    return f"{coord[0]},{coord[1]}"
+    return ",".join(str(c) for c in coord)
 
 
 def _key_to_coord(key: str) -> Coord:
@@ -382,17 +179,10 @@ def _key_to_coupler(key: str) -> CouplerKey:
 
 
 def ruleset_to_dict(ruleset: Ruleset) -> Dict:
-    default_triggers = {t.name for t in _DEFAULT_TRIGGERS}
-    default_filters = {f.name for f in _DEFAULT_FILTERS}
-    default_sources = {s.name for s in _DEFAULT_SOURCES}
-    custom = (
-        (set(ruleset._triggers) - default_triggers)
-        | (set(ruleset._filters) - default_filters)
-        | (set(ruleset._sources) - default_sources)
-    )
+    custom = ruleset.custom_names()
     if custom:
         warn(
-            f"Ruleset contains custom triggers/filters/sources {sorted(custom)} which hold callables "
+            f"Ruleset contains custom triggers/filters/sources {custom} which hold callables "
             f"and cannot be serialized. They must be re-registered manually after import.",
             stacklevel=2,
         )
@@ -515,7 +305,7 @@ def tile_to_dict(tile: LogicalTile) -> Dict:
     dims = tuple(int(max(c) + 1) for c in zip(*coords))[:2]
     return {
         "__qsnow__": type(tile).__name__,
-        "format_version": FORMAT_VERSION,
+        **_export_stamp(),
         "base_circuit": str(tile.base_circuit),
         "origin": list(tile.origin),
         "construct_origin": [0, 0] if tile.initialized() else list(tile.origin),
@@ -541,11 +331,10 @@ def _logical_tile_from_dict(data: Dict) -> LogicalTile:
 
 def _sc_tile_from_dict(data: Dict) -> SCTile:
     args = data["spec"]["generator_args"]
-    task = args["task"]
     return SCTile(
         distance=args["distance"],
         rounds=args["rounds"],
-        task=task,
+        task=args["task"],
         origin=tuple(data["construct_origin"]),
     )
 
@@ -590,7 +379,7 @@ def tile_from_dict(data: Dict) -> LogicalTile:
 def chip_to_dict(chip: Chip) -> Dict:
     return {
         "__qsnow__": "Chip",
-        "format_version": FORMAT_VERSION,
+        **_export_stamp(),
         "tag": tag_to_dict(chip.tag),
         "spec": chip_spec_to_dict(chip.spec),
         # the original constructor arguments, in unit cells (the coordinate extent
@@ -604,6 +393,15 @@ def chip_to_dict(chip: Chip) -> Dict:
         },
         "tiles": [tile_to_dict(t) for t in chip.tiles],
     }
+
+
+def _restore_tiles(chip: Chip, data: Dict, kind: str) -> None:
+    """Re-place each stored tile, rebuilding qubit statuses/types as `add_tile` did."""
+    for tile_data in data["tiles"]:
+        if not chip.add_tile(tile_from_dict(tile_data), tuple(tile_data["origin"])):
+            raise ValueError(
+                f"Failed to re-place tile at {tile_data['origin']} during {kind} import."
+            )
 
 
 def chip_from_dict(data: Dict) -> Chip:
@@ -625,15 +423,57 @@ def chip_from_dict(data: Dict) -> Chip:
             chip.coupler(*_key_to_coupler(key)).noise.p = p
     else:
         chip.derive_coupler_noise(chip.spec.coupler_mode)
-    # Re-placing each tile rebuilds qubit statuses/types exactly as add_tile did originally.
     # TODO - same for TileMap when/if typing becomes explicit
-    for tile_data in data["tiles"]:
-        tile = tile_from_dict(tile_data)
-        if not chip.add_tile(tile, tuple(tile_data["origin"])):
-            raise ValueError(
-                f"Failed to re-place tile at {tile_data['origin']} during chip import."
-            )
+    _restore_tiles(chip, data, "chip")
     return chip
+
+
+# ------------------------------------------------------------------
+# Quilted/Modular Chips
+# ------------------------------------------------------------------
+
+
+def quilt_to_dict(quilt: QuiltedChip) -> Dict:
+    return {
+        "__qsnow__": "QuiltedChip",
+        **_export_stamp(),
+        "tag": tag_to_dict(quilt.tag),
+        "spec": chip_spec_to_dict(quilt.spec),
+        "lattice": quilt.lattice.name,
+        "modules": {
+            _coord_to_key(c): chip_to_dict(ch) for c, ch in quilt.module_map.items()
+        },
+        "seams": {_coupler_to_key(ends): n.p for ends, n in quilt.seam_map.items()},
+        "tiles": [tile_to_dict(t) for t in quilt.tiles],
+    }
+
+
+def quilt_from_dict(data: Dict) -> QuiltedChip:
+    data = _migrate(data)
+    modules = {
+        _key_to_coord(key): chip_from_dict(c) for key, c in data["modules"].items()
+    }
+    lattice = lattice_by_name(data["lattice"]).name
+    if not modules:
+        raise ValueError("A quilt needs at least one module; this one has none.")
+    mismatched = [o for o, m in modules.items() if m.lattice.name != lattice]
+    if mismatched:
+        raise ValueError(
+            f"The quilt is on the '{lattice}' lattice, but its modules at "
+            f"{mismatched} are not."
+        )
+    quilt = QuiltedChip(modules)
+
+    quilt.tag = tag_from_dict(data["tag"])
+    quilt.spec = chip_spec_from_dict(data["spec"])
+
+    if data["seams"]:
+        for key, p in data["seams"].items():
+            quilt.coupler(*_key_to_coupler(key)).noise.p = p
+    else:
+        quilt.derive_seam_noise(quilt.spec.coupler_mode)
+    _restore_tiles(quilt, data, "quilt")
+    return quilt
 
 
 # ------------------------------------------------------------------
@@ -648,7 +488,7 @@ def _experiment_headings(exp: Experiment, kind: str) -> Dict:
     """
     return {
         "__qsnow__": kind,
-        "format_version": FORMAT_VERSION,
+        **_export_stamp(),
         "tag": tag_to_dict(exp.tag),
         "config": exp.config,
         "exp": {},
@@ -656,21 +496,21 @@ def _experiment_headings(exp: Experiment, kind: str) -> Dict:
     }
 
 
-def square_packing_to_dict(exp: SquarePackingExp) -> Dict:
-    data = _experiment_headings(exp, "SquarePackingExp")
+def profiling_exp_to_dict(exp: ProfilingExp) -> Dict:
+    data = _experiment_headings(exp, "ProfilingExp")
     data["exp"] = {
-        "chip": chip_to_dict(exp.chip),
+        "chip": to_dict(exp.chip),
         "tile": tile_to_dict(exp.tile),
         "profile": exp.profile,
     }
     return data
 
 
-def square_packing_from_dict(data: Dict) -> SquarePackingExp:
+def profiling_exp_from_dict(data: Dict) -> ProfilingExp:
     data = _migrate(data)
     payload = data["exp"]
-    exp = SquarePackingExp(
-        chip=chip_from_dict(payload["chip"]),
+    exp = ProfilingExp(
+        chip=from_dict(payload["chip"]),
         tile=tile_from_dict(payload["tile"]),
         # JSON round-trips Coord tuples as lists; restore tuples so profile
         # entries stay hashable/comparable with the rest of the coord model
@@ -694,23 +534,40 @@ def experiment_from_dict(data: Dict) -> Experiment:
     return exp
 
 
-def _load_latest_results(exp: Experiment) -> None:
-    """
-    Fill `exp.results` from the newest results flake the setup references, if it is
-    on disk.
+def latest_results(exp: Experiment) -> Optional[ExperimentResults]:
+    """Load the newest results flake that `exp` references and that is on disk.
 
-    This is the one deliberate break from strict round-tripping: an experiment
-    object holds `results`, but its flake only names the results flakes it produced
-    (a setup is written once, each run writes a new results file). Refs are
-    resolved against the setup flake's own location, so this can only run once
-    `exp.source` is known - i.e. from `import_flake`, not from a bare dict.
+    An experiment flake names every results flake it produced (`results_refs`), each
+    relative to the experiment flake's own location, so this needs `exp.source`.
+
+    Args:
+        exp: An experiment loaded from a flake, so `exp.source` is set.
+
+    Returns:
+        The newest referenced results record on disk, or None if there is none.
     """
     for ref in reversed(exp.results_refs):
         path = resolve_flake_ref(ref, exp.source)
         if path.exists():
-            exp.results = import_flake(path).results
-            return
+            return import_flake(path)
         logger.debug(f"Experiment results flake {path} is not on disk; skipping.")
+    return None
+
+
+def _attach_results(
+    exp: Experiment, path: Union[str, Path]
+) -> Optional[ExperimentResults]:
+    """Record where `exp` was loaded from and fill `exp.results` from its newest results.
+
+    This is the one deliberate break from strict round-tripping: an experiment object
+    holds `results`, but its flake only names the results flakes it produced (a setup
+    is written once, each run writes a new results file).
+    """
+    exp.source = Path(path)
+    record = latest_results(exp)
+    if record is not None:
+        exp.results = record.results
+    return record
 
 
 def results_to_dict(exp: Experiment, path: Optional[Union[str, Path]] = None) -> Dict:
@@ -725,17 +582,29 @@ def results_to_dict(exp: Experiment, path: Optional[Union[str, Path]] = None) ->
             "a saved experiment; call exp.save() first to link them.",
             stacklevel=2,
         )
+    record = exp._results_record()
     return {
         "__qsnow__": "ExperimentResults",
-        "format_version": FORMAT_VERSION,
+        **_export_stamp(),
         "experiment": flake_ref(exp.source, path) if exp.source is not None else None,
-        "desc": exp.desc,
-        "run_config": exp.config,
-        "results": {
-            _coord_to_key(loc) if isinstance(loc, tuple) else str(loc): r
-            for loc, r in exp.results.items()
-        },
+        "desc": record.desc,
+        "run_config": record.run_config,
+        "results": {_result_key_to_str(k): r for k, r in record.results.items()},
     }
+
+
+def _result_key_to_str(key: Hashable) -> str:
+    return _coord_to_key(key) if isinstance(key, tuple) else str(key)
+
+
+def _result_key_from_str(key: str) -> Hashable:
+    """A results key as written: a coordinate when it reads as one, else the string."""
+    if "," in key:
+        try:
+            return _key_to_coord(key)
+        except ValueError:
+            pass
+    return key
 
 
 def results_from_dict(data: Dict) -> ExperimentResults:
@@ -743,8 +612,8 @@ def results_from_dict(data: Dict) -> ExperimentResults:
     return ExperimentResults(
         experiment_ref=data["experiment"],
         run_config=data["run_config"],
-        results={_key_to_coord(key): r for key, r in data["results"].items()},
-        desc=data["desc"],
+        results={_result_key_from_str(k): r for k, r in data["results"].items()},
+        desc=data["desc"] or "",
     )
 
 
@@ -755,23 +624,13 @@ def export_results(
     label: Optional[str] = None,
     indent: Optional[int] = 2,
 ) -> Path:
-    """
-    Write an experiment's `results` to their own flake file, separate from the
-    setup export. Auto-organized as `data/experiments/results_<label>_<ts>.flake`.\n
+    """Write an experiment's `results` to their own flake, separate from the setup export.
+
+    With no `path`, the file goes to `<data root>/experiments/results_<label>_<ts>.flake`.
     Prefer `exp.save_results()`, which also records the back-link on the experiment.
     """
-    if path is None:
-        stamp = get_timestamp()
-        path = (
-            _DATA_DIR
-            / _subfolder(exp)
-            / f"results_{label or _label(exp)}_{stamp}.flake"
-        )
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
-        json.dump(results_to_dict(exp, path), f, indent=indent)
-    return path
+    name = f"results_{label or _kind(exp).label(exp)}"
+    return _write_flake(exp, path, name, lambda p: results_to_dict(exp, p), indent)
 
 
 # ------------------------------------------------------------------
@@ -779,19 +638,62 @@ def export_results(
 # ------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _Kind:
+    """How one serializable type is filed and converted.
+
+    Attributes:
+        folder: Subfolder of the data root its auto-named exports go in.
+        prefix: Start of every auto-named export's filename.
+        label: Descriptor used in the filename when no label is given.
+        to_dict: Converter to a flake dict.
+    """
+
+    folder: str
+    prefix: str
+    label: Callable[[Any], str]
+    to_dict: Callable[[Any], Dict]
+
+
+def _size_label(chip: Chip) -> str:
+    return f"{chip.unit_dims[0]}x{chip.unit_dims[1]}"
+
+
+# Most specific type first: the first `isinstance` match wins.
+_KINDS: Dict[type, _Kind] = {
+    QuiltedChip: _Kind("chips", "quilt", _size_label, quilt_to_dict),
+    Chip: _Kind("chips", "chip", _size_label, chip_to_dict),
+    LogicalTile: _Kind(
+        "tiles",
+        "tile",
+        lambda t: t.tag.name or t.spec.tile_type or type(t).__name__.lower(),
+        tile_to_dict,
+    ),
+    ProfilingExp: _Kind(
+        "experiments",
+        "experiment",
+        lambda e: f"profiling_{e.tile.tag.name or type(e.tile).__name__.lower()}",
+        profiling_exp_to_dict,
+    ),
+    Experiment: _Kind(
+        "experiments",
+        "experiment",
+        lambda e: type(e).__name__.lower(),
+        experiment_to_dict,
+    ),
+}
+
+
+def _kind(obj: Any) -> _Kind:
+    for cls, kind in _KINDS.items():
+        if isinstance(obj, cls):
+            return kind
+    raise TypeError(f"Cannot serialize object of type {type(obj).__name__}.")
+
+
 def to_dict(obj: Any) -> Dict:
     """Serialize a supported qSNOW object into a .flake JSON-safe dict."""
-    match obj:
-        case Chip():
-            return chip_to_dict(obj)
-        case LogicalTile():
-            return tile_to_dict(obj)
-        case SquarePackingExp():
-            return square_packing_to_dict(obj)
-        case Experiment():
-            return experiment_to_dict(obj)
-        case _:
-            raise TypeError(f"Cannot serialize object of type {type(obj).__name__}.")
+    return _kind(obj).to_dict(obj)
 
 
 def from_dict(data: Dict) -> Any:
@@ -801,15 +703,15 @@ def from_dict(data: Dict) -> Any:
     match kind:
         case "Chip":
             return chip_from_dict(data)
-        case "SquarePackingExp":
-            return square_packing_from_dict(data)
+        case "QuiltedChip":
+            return quilt_from_dict(data)
+        case "ProfilingExp":
+            return profiling_exp_from_dict(data)
         case "Experiment":
             return experiment_from_dict(data)
         case "ExperimentResults":
             return results_from_dict(data)
-        case str() if (
-            kind in _TILE_IMPORTERS or kind is not None and "base_circuit" in data
-        ):
+        case str() if kind in _TILE_IMPORTERS or _is_tile_record(data):
             return tile_from_dict(data)
         case _:
             raise ValueError(
@@ -831,7 +733,7 @@ def export_flake(
     The function returns the written path.
 
     With no `path`, the file is auto-organized under the data root as
-    `data/<kind>/<obj name>_<label>_<timestamp>.flake`, where:
+    `<data root>/<kind>/<obj name>_<label>_<timestamp>.flake`, where:
      - `<kind>` is the general plural categorization of the object (e.g., chips/tiles/experiments, etc.),
      - `<obj name>`is always the object type (e.g., chip/tile/experiment)
      - `<label>` defaults to a descriptor derived from the object (e.g. `chip_5x5_...`, `tile_rsc_memory_z_d3_...`).
@@ -845,42 +747,85 @@ def export_flake(
     """
     if desc is not None:
         # every serializable kind carries a Tag; desc is object state so it round-trips
-        # TODO - should this overwrite or append desc. circle back once solidified v1 exporter and see what works best
+        # TODO - decide whether `desc` overwrites or appends to an existing description
         obj.tag.desc = desc
-    if path is None:
-        stamp = get_timestamp()
-        path = (
-            _DATA_DIR
-            / _subfolder(obj)
-            / f"{_prefix(obj)}_{label or _label(obj)}_{stamp}.flake"
-        )
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
-        json.dump(to_dict(obj), f, indent=indent)
-    return path
+    kind = _kind(obj)
+    name = f"{kind.prefix}_{label or kind.label(obj)}"
+    return _write_flake(obj, path, name, lambda _: to_dict(obj), indent)
+
+
+def _read_flake(path: Union[str, Path]) -> Any:
+    """Rebuild the qSNOW object in the flake at `path`.
+
+    Raises:
+        ValueError: If the file is not valid JSON or is not a well-formed flake; the
+            message names the file and, for a missing field, that field.
+    """
+    with open(path) as f:
+        try:
+            data = json.load(f)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"{path} is not a valid flake: {e}") from e
+    try:
+        return from_dict(data)
+    except KeyError as e:
+        raise ValueError(
+            f"{path} is not a valid flake: missing field {e.args[0]!r}."
+        ) from e
+    except (AttributeError, TypeError, ValueError) as e:
+        raise ValueError(f"{path} is not a valid flake: {e}") from e
 
 
 def import_flake(path: Union[str, Path]) -> Any:
-    """Load a .flake file written by `export_flake` and rebuild the qSNOW object."""
-    with open(path) as f:
-        obj = from_dict(json.load(f))
+    """Load a .flake file written by `export_flake` and rebuild the qSNOW object.
+
+    Raises:
+        ValueError: If the file is not a well-formed flake.
+    """
+    obj = _read_flake(path)
     if isinstance(obj, Experiment):
-        obj.source = Path(path)
-        _load_latest_results(obj)
+        _attach_results(obj, path)
     return obj
+
+
+def import_experiment(
+    path: Union[str, Path],
+) -> tuple[Experiment, Optional[ExperimentResults]]:
+    """Load an experiment flake together with the results flake it references.
+
+    Unlike `import_flake`, this also returns the full results record (its run config
+    and stats, not only the per-placement results), read once.
+
+    Args:
+        path: An experiment flake written by `Experiment.save()`.
+
+    Returns:
+        The experiment, with `results` filled in, and the newest results record its
+        flake references, or None if no referenced results flake is on disk.
+
+    Raises:
+        TypeError: If the flake does not hold an experiment.
+        ValueError: If the file is not a well-formed flake.
+    """
+    exp = _read_flake(path)
+    if not isinstance(exp, Experiment):
+        raise TypeError(f"{path} holds a {type(exp).__name__}, not an experiment.")
+    return exp, _attach_results(exp, path)
 
 
 def list_exports(pattern: str = "*", kind: Optional[str] = None) -> List[Path]:
     """
     List exported .flake files under the data root, newest first.
 
+    Newest means latest timestamp in the filename (see `export_order`), so the order
+    survives copying files, which resets their modification times.
+
     `pattern` glob-matches from the start of the filename (e.g. "chip*", "tile_rsc*d3").
     If nothing matches, it is retried as a substring match (`*<pattern>*`) so
     label-only searches like "d3-20x20chip" find `experiment_d3-20x20chip_...`.
     `kind` restricts the search to one subfolder ('chips', 'tiles', 'experiments').
     """
-    root = _DATA_DIR / kind if kind else _DATA_DIR
+    root = get_data_dir() / kind if kind else get_data_dir()
 
     def _glob(pat: str) -> List[Path]:
         pat = pat.removesuffix(".flake")
@@ -890,7 +835,7 @@ def list_exports(pattern: str = "*", kind: Optional[str] = None) -> List[Path]:
     matches = _glob(pattern)
     if not matches and not pattern.startswith("*"):
         matches = _glob(f"*{pattern}")
-    return sorted(matches, key=lambda p: p.stat().st_mtime, reverse=True)
+    return sorted(matches, key=export_order, reverse=True)
 
 
 def summarize_exports(
@@ -908,22 +853,20 @@ def summarize_exports(
     return summary
 
 
-def import_latest(
-    pattern: str = "*", kind: Optional[str] = None, *, silent: bool = False
-) -> Any:
-    """
-    Import the most recent export whose filename matches `pattern`. If `silent` is true, no print message will be shown (useful for
-    internal operations that rely on this method to not overwhelm.)
+def import_latest(pattern: str = "*", kind: Optional[str] = None) -> Any:
+    """Import the most recent export whose filename matches `pattern`.
+
+    The chosen path is logged at INFO level.
 
     Examples: `import_latest("chip")`, `import_latest("rsc*d3", kind="tiles")`.
+
+    Raises:
+        FileNotFoundError: If no export under the data root matches.
     """
     matches = list_exports(pattern, kind)
     if not matches:
         raise FileNotFoundError(
-            f"No flakes matching '{pattern}'{f' in {kind}/' if kind else ''} under {_DATA_DIR}/."
+            f"No flakes matching '{pattern}'{f' in {kind}/' if kind else ''} under {get_data_dir()}/."
         )
-    if matches and not silent:
-        print(
-            f"Found {len(matches)} matching flakes...\nImporting flake at {matches[0]}"
-        )
+    logger.info("Importing %s (newest of %d matches)", matches[0], len(matches))
     return import_flake(matches[0])

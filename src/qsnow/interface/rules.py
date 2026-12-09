@@ -7,8 +7,26 @@ from typing import Dict, List, Literal, Optional, TypeAlias, Union
 
 from .models import Coord, Coupler, Qubit
 
-# if TYPE_CHECKING:
-#     from interface.models import Qubit, CSSType, Status
+__all__ = [
+    "ChannelRule",
+    "CouplerLookup",
+    "Filter",
+    "FilterFunc",
+    "InjectionRule",
+    "RateFunc",
+    "Ruleset",
+    "Source",
+    "Trigger",
+    "TriggerFunc",
+    "is_annotation",
+    "is_collapsing",
+    "is_measurement",
+    "is_noise_channel",
+    "is_reset",
+    "is_single_qubit",
+    "is_two_qubit",
+    "is_two_qubit_noise_channel",
+]
 
 # ------------------------------------------------------------------
 # Relevant gate name refs
@@ -27,6 +45,8 @@ _NOISE_CHANNEL_OPS = [
     "Z_ERROR",
 ]
 _MULTI_Q_NOISE_CHANNEL_OPS = ["CORRELATED_ERROR", "DEPOLARIZE2", "PAULI_CHANNEL_2"]
+# Depolarizing rates past full mixing, which STIM cannot build an error model from.
+_MAX_RATE = {"DEPOLARIZE1": 3 / 4, "DEPOLARIZE2": 15 / 16}
 _TWO_CLIFFORD_OPS = [
     "CNOT",
     "CX",
@@ -145,18 +165,17 @@ def _data_trigger(targ_indexes: List[List[int]], qubits: Dict[int, Qubit]) -> bo
 def _all_measures_trigger(
     targ_indexes: List[List[int]], qubits: Dict[int, Qubit]
 ) -> bool:
-    b = all(all(qubits.get(t, Qubit()).is_measure() for t in i) for i in targ_indexes)
-    # print(f'triggered on all_measures -> {b}')
-    return b
-    # return all(all(qubits.get(t, Qubit()).is_measure() for t in i) for i in targ_indexes)
+    return all(
+        all(qubits.get(t, Qubit()).is_measure() for t in i) for i in targ_indexes
+    )
 
 
 def _x_measures_trigger(
     targ_indexes: List[List[int]], qubits: Dict[int, Qubit]
 ) -> bool:
-    b = all(all(qubits.get(t, Qubit()).is_x_measure() for t in i) for i in targ_indexes)
-    # print(f'triggered on all_measures -> {b}')
-    return b
+    return all(
+        all(qubits.get(t, Qubit()).is_x_measure() for t in i) for i in targ_indexes
+    )
 
 
 def _z_measures_trigger(
@@ -193,13 +212,8 @@ def _active_filter(
 def _idle_filter(
     targ_indexes: List[List[int]], qubits: Dict[int, Qubit]
 ) -> List[List[int]]:
-    # print(f'{[item for sublist in targ_indexes for item in sublist]}')
-    # print(f"idle qubits:{[[k] for k in qubits if k not in [item for sublist in targ_indexes for item in sublist]]}")
-    return [
-        [k]
-        for k in qubits
-        if k not in [item for sublist in targ_indexes for item in sublist]
-    ]
+    active = {t for group in targ_indexes for t in group}
+    return [[k] for k in qubits if k not in active]
 
 
 def _all_measures_filter(
@@ -389,6 +403,10 @@ _DEFAULT_TRIGGERS: List[Trigger] = [
 ]
 
 
+# The built-in triggers and filters that select qubits by their CSS type.
+_CSS_TYPED_NAMES = frozenset({"all_measures", "data", "x_measures", "z_measures"})
+
+
 class Ruleset:
     def __init__(self, injection_rules: Optional[List[InjectionRule]] = None):
         # Copied, so neither a constructor default nor a caller's list is ever aliased
@@ -399,6 +417,28 @@ class Ruleset:
         self._filters: Dict[str, Filter] = {f.name: f for f in _DEFAULT_FILTERS}
         self._triggers: Dict[str, Trigger] = {t.name: t for t in _DEFAULT_TRIGGERS}
         self._sources: Dict[str, Source] = {s.name: s for s in _DEFAULT_SOURCES}
+
+    def custom_names(self) -> List[str]:
+        """Names of the triggers, filters and sources registered beyond the built-ins.
+
+        These hold arbitrary callables, so a serialized ruleset cannot carry them.
+        """
+        return sorted(
+            (self._triggers.keys() - {t.name for t in _DEFAULT_TRIGGERS})
+            | (self._filters.keys() - {f.name for f in _DEFAULT_FILTERS})
+            | (self._sources.keys() - {s.name for s in _DEFAULT_SOURCES})
+        )
+
+    def needs_css_types(self) -> bool:
+        """Whether any rule selects qubits by CSS type (data, X or Z measure).
+
+        Such rules match nothing on a tile whose qubits have no CSS type.
+        """
+        return any(
+            rule.trigger in _CSS_TYPED_NAMES
+            or any(c.filter in _CSS_TYPED_NAMES for c in [*rule.before, *rule.after])
+            for rule in self._rules
+        )
 
     # ------------------------------------------------------------------
     # Triggers
@@ -449,6 +489,14 @@ class Ruleset:
     def remove_source(self, source_name: str):
         self._sources.pop(source_name)
 
+    def uses_source(self, source_name: str) -> bool:
+        """Whether any channel rule is priced from the source named `source_name`."""
+        return any(
+            channel.source == source_name
+            for rule in self._rules
+            for channel in (*rule.before, *rule.after)
+        )
+
     def rate_for(
         self,
         channel_rule: ChannelRule,
@@ -456,18 +504,39 @@ class Ruleset:
         qubits: Dict[int, Qubit],
         coupler_at: CouplerLookup,
     ) -> float:
-        """
-        The error rate a channel rule emits: its source's value, times its scalar.
+        """Return the error rate a channel rule emits: its source's value times its scalar.
 
         The single place a rate is decided, so scaling and sourcing stay one concern that
         a ruleset owns rather than something the circuit emitter open-codes.
+
+        Args:
+            channel_rule: The rule being priced.
+            targets: The STIM qubit indices the operation acts on.
+            qubits: STIM index to chip qubit, for the qubits the rule reads.
+            coupler_at: Looks up the coupler joining two chip coordinates.
+
+        Returns:
+            The channel's probability.
+
+        Raises:
+            ValueError: If the scaled rate is negative or past the channel's maximum
+                (`_MAX_RATE`), naming the rule, so the failure surfaces here rather
+                than inside STIM later.
         """
-        return (
-            self._sources.get(channel_rule.source, Source()).func(
-                targets, qubits, coupler_at
-            )
-            * channel_rule.scalar
+        base = self._sources.get(channel_rule.source, Source()).func(
+            targets, qubits, coupler_at
         )
+        rate = base * channel_rule.scalar
+        cap = _MAX_RATE.get(channel_rule.channel, 1.0)
+        if not 0.0 <= rate <= cap:
+            raise ValueError(
+                f"Rule {channel_rule.name or channel_rule.channel!r} prices its "
+                f"{channel_rule.channel} at {rate:.4g} ({channel_rule.scalar:g} x the "
+                f"{channel_rule.source} rate {base:.4g}), outside the [0, {cap:g}] "
+                f"{channel_rule.channel} accepts. Lower the chip's rates or the rule's "
+                "scalar."
+            )
+        return rate
 
     # ------------------------------------------------------------------
     # Rules
@@ -480,8 +549,10 @@ class Ruleset:
         self, injection_rule: InjectionRule, priority_index: Optional[int] = None
     ) -> None:
         if not (self._validate_rule_index(priority_index)):
-            raise ValueError(f"""Priority index is larger than the # of rules. Given {priority_index} but only {len(self._rules)} # of rules.
-                             \n To add rule to the end, priority index should be set to `None` (default for parameter).""")
+            raise ValueError(
+                f"Priority index {priority_index} is out of range for "
+                f"{len(self._rules)} rules; leave it as None to add the rule last."
+            )
         if priority_index is not None:
             self._rules.insert(priority_index, injection_rule)
         else:
@@ -490,13 +561,14 @@ class Ruleset:
     def pop_rule(self, priority_index: int) -> InjectionRule:
         if not (self._validate_rule_index(priority_index)):
             raise ValueError(
-                f"Priority index is larger than the # of rules. Given {priority_index} but only {len(self._rules)} # of rules"
+                f"Priority index {priority_index} is out of range for "
+                f"{len(self._rules)} rules."
             )
         return self._rules.pop(priority_index)
 
     def _validate_rule_index(self, index: Optional[int]) -> bool:
         # `is None`, not truthiness: index 0 is the highest priority, not "no index".
-        return index is None or index < len(self._rules)
+        return index is None or 0 <= index < len(self._rules)
 
     # ------------------------------------------------------------------
     # Misc.

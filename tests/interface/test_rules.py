@@ -48,6 +48,18 @@ class TestTriggers:
 
 
 class TestRuleset:
+    def test_needs_css_types_when_a_trigger_selects_by_type(self):
+        assert Ruleset([InjectionRule("H", "data")]).needs_css_types()
+
+    def test_needs_css_types_when_a_channel_filter_selects_by_type(self):
+        rule = InjectionRule("H", "any", after=[ChannelRule("Z_ERROR", "x_measures")])
+        assert Ruleset([rule]).needs_css_types()
+
+    def test_type_free_rules_need_no_css_types(self):
+        rule = InjectionRule("H", "any", after=[ChannelRule("Z_ERROR", "all_qubits")])
+        assert not Ruleset([rule]).needs_css_types()
+        assert not Ruleset().needs_css_types()
+
     def test_default_rules_are_not_shared_between_rulesets(self):
         a, b = Ruleset(), Ruleset()
         a.add_rule(InjectionRule("R", "all_qubits"))
@@ -89,7 +101,7 @@ class TestRuleset:
         assert popped is rule
         assert ruleset.rules == []
 
-    @pytest.mark.parametrize("index", [0, 1])
+    @pytest.mark.parametrize("index", [0, 1, -1])
     def test_pop_rule_invalid_index_raises(self, index):
         ruleset = Ruleset(injection_rules=[])
         with pytest.raises(ValueError):
@@ -190,6 +202,28 @@ class TestRulesetSources:
         rule = ChannelRule("DEPOLARIZE2", "active", source="always_half")
 
         assert ruleset.rate_for(rule, [0, 1], qubits, coupler_at) == 0.5
+
+    @pytest.mark.parametrize(
+        "channel, scalar", [("DEPOLARIZE1", 4.0), ("DEPOLARIZE2", 4.8)]
+    )
+    def test_rate_for_rejects_an_over_mixing_depolarizing_rate(self, channel, scalar):
+        """Stim cannot build a detector error model past full mixing (3/4 for one
+        qubit, 15/16 for two), so such a rate must be refused where the rule is named."""
+        qubits, coupler_at = _pair()
+        rule = ChannelRule(
+            channel, "active", scalar=scalar, source="coupler", name="hot"
+        )
+
+        with pytest.raises(ValueError, match=r"'hot'.*DEPOLARIZE"):
+            Ruleset().rate_for(rule, [0, 1], qubits, coupler_at)
+
+    def test_rate_for_allows_a_flip_channel_up_to_one(self):
+        qubits, coupler_at = _pair()
+        rule = ChannelRule("X_ERROR", "active", scalar=4.0, source="coupler")
+
+        assert Ruleset().rate_for(rule, [0, 1], qubits, coupler_at) == pytest.approx(
+            0.8
+        )
 
     def test_source_can_be_removed(self):
         ruleset = Ruleset()

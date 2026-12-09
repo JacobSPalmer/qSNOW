@@ -3,8 +3,16 @@ name: Test Suite
 on:
   push:
     branches: [ main ]
-  pull_request: 
+  pull_request:
     branches: [ main ]
+  # Weekly run against the newest dependency releases, which is what `pip install qsnow` resolves.
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -24,7 +32,7 @@ jobs:
       - name: Install Dependencies
         run: pip install -e ".[test]"
 
-      - name: Run Pytest SUite
+      - name: Run Pytest Suite
         run: pytest --cov=qsnow --cov-report=xml:coverage.xml --junitxml=pytest.xml
 
       - name: Publish Test and Coverage Report
@@ -41,6 +49,39 @@ jobs:
         with:
           pytest-xml-coverage-path: ./coverage.xml
           junitxml-path: ./pytest.xml
+
+  lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install UV
+        uses: astral-sh/setup-uv@v7
+
+      - name: Ruff check
+        run: uvx ruff@0.15.21 check src tests
+
+      - name: Ruff format
+        run: uvx ruff@0.15.21 format --check src tests
+
+  lowest-deps:
+    # Installs every direct dependency at the floor pyproject.toml declares.
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install UV
+        uses: astral-sh/setup-uv@v7
+
+      - name: Install at the lowest declared versions
+        run: |
+          uv venv -p 3.11
+          uv pip install --resolution lowest-direct -e ".[test]"
+
+      - name: Run Pytest Suite
+        run: .venv/bin/python -m pytest -q
 
   tox:
     runs-on: ubuntu-latest

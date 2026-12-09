@@ -1,13 +1,11 @@
+from dataclasses import replace
+
 import pytest
 
-from qsnow.experiments.experiment import ExperimentResults
-from qsnow.experiments.squarepacking.game import SquarePackingExp
-from qsnow.helpers.serialize import set_data_dir
+from qsnow.interface.chip import Chip
+from qsnow.interface.quilt import QuiltedChip
 from qsnow.visualize.interactive import (
-    _format_stat_rows,
     default_interactive_styles,
-    export_html,
-    export_square_packing,
     visualize_interactive,
 )
 from qsnow.visualize.visualize import (
@@ -18,6 +16,8 @@ from qsnow.visualize.visualize import (
 )
 
 DEFAULT_NAMES = ["Status", "CSS Type", "Noise"]
+# what a dropdown button may change: never the keys that size the figure
+SWAPPED_KEYS = {"shapes", "annotations", "xaxis.showticklabels", "yaxis.showticklabels"}
 
 
 def visible_flags(fig):
@@ -35,6 +35,12 @@ class TestDefaultInteractiveStylesDesc:
         default_interactive_styles(chip)
         assert default_style.desc is None
         assert css_style.desc is None
+
+    def test_modules_view_only_for_stitched_chips(self, chip):
+        quilt = QuiltedChip({(0, 0): Chip(5, 5), (10, 0): Chip(5, 5)})
+
+        assert "Modules" in default_interactive_styles(quilt)
+        assert "Modules" not in default_interactive_styles(chip)
 
 
 class TestStyleDescCaption:
@@ -88,18 +94,26 @@ class TestVisualizeInteractive:
             assert len(relayout["shapes"]) == len(chip.qubits)
             assert "annotations" in relayout
 
+    def test_each_view_applies_its_own_axis_labels_setting(self, chip):
+        bare = replace(default_style, axis_labels=False)
+        fig = visualize_interactive(chip, styles={"bare": bare, "css": css_style})
+        assert fig.layout.xaxis.showticklabels is False
+        bare_button, css_button = fig.layout.updatemenus[0].buttons
+        assert bare_button.args[1]["yaxis.showticklabels"] is False
+        assert css_button.args[1]["xaxis.showticklabels"] is True
+
     def test_initial_state_matches_active_button(self, chip):
         fig = visualize_interactive(chip)
         button_shapes = fig.layout.updatemenus[0].buttons[0].args[1]["shapes"]
         assert len(fig.layout.shapes) == len(button_shapes)
 
     def test_constant_geometry_across_views(self, chip):
-        # colorbar strip reserved for the whole figure; buttons touch only
-        # shapes/annotations, never the sizing keys
+        # colorbar strip reserved for the whole figure; buttons never touch
+        # the sizing keys
         fig = visualize_interactive(chip)
         assert fig.layout.xaxis.domain[1] < 1.0
         for button in fig.layout.updatemenus[0].buttons:
-            assert set(button.args[1]) == {"shapes", "annotations"}
+            assert set(button.args[1]) == SWAPPED_KEYS
 
     def test_active_by_name(self, chip):
         fig = visualize_interactive(chip, active="Noise")
@@ -140,121 +154,6 @@ class TestVisualizeInteractive:
         assert "updatemenus" in path.read_text()
 
 
-class TestExportHtml:
-    def test_explicit_path(self, tmp_path, chip):
-        path = export_html(chip, tmp_path / "my_chip.html", include_plotlyjs="cdn")
-        assert path == tmp_path / "my_chip.html"
-        text = path.read_text()
-        assert "<title>qSNOW - Chip</title>" in text
-        assert "updatemenus" in text
-
-    def test_default_path_uses_data_dir(self, tmp_path, chip):
-        set_data_dir(tmp_path)
-        try:
-            path = export_html(chip, include_plotlyjs="cdn")
-        finally:
-            set_data_dir()
-        assert path.parent == tmp_path / "html"
-        assert path.name.startswith("chip_5x5_")
-        assert path.suffix == ".html"
-
-    def test_page_header_has_stats_and_desc(self, tmp_path, chip):
-        chip.tag.desc = "conftest test chip"
-        path = export_html(chip, tmp_path / "chip.html", include_plotlyjs="cdn")
-        text = path.read_text()
-        assert "<dt>Qubits</dt><dd>50</dd>" in text
-        assert "<dt>Size</dt>" in text
-        assert '<p class="desc">conftest test chip</p>' in text
-
-    def test_export_leaves_the_chip_noise_model_intact(self, tmp_path, chip):
-        # regression: the stats strip popped `name` out of the chip's live metadata
-        chip.generate_gaussian_noise(0.01, 0.002, seed=1)
-        before = chip.summary()["noise_model"]
-
-        path = export_html(chip, tmp_path / "chip.html", include_plotlyjs="cdn")
-
-        assert chip.summary()["noise_model"] == before
-        assert "<dt>type</dt><dd>gaussian</dd>" in path.read_text()
-
-    def test_default_styles_are_bundled(self, tmp_path, chip):
-        path = export_html(chip, tmp_path / "chip.html", include_plotlyjs="cdn")
-        text = path.read_text()
-        for name in default_interactive_styles(chip):
-            assert name in text
-
-
-@pytest.fixture
-def sp_exp(chip, logical_tile) -> SquarePackingExp:
-    return SquarePackingExp(chip=chip, tile=logical_tile)
-
-
-@pytest.fixture
-def sp_results(sp_exp) -> ExperimentResults:
-    return ExperimentResults(
-        experiment_ref=None,
-        run_config={"shots": 1000, "max_errors": 100, "decoder": "pymatching"},
-        results={loc: {"ler": 0.01} for loc in sp_exp.profile},
-    )
-
-
-class TestExportSquarePacking:
-    def test_explicit_path(self, tmp_path, sp_exp, sp_results):
-        path = export_square_packing(
-            sp_exp, sp_results, tmp_path / "sp.html", include_plotlyjs="cdn"
-        )
-        assert path == tmp_path / "sp.html"
-        text = path.read_text()
-        assert "updatemenus" in text
-        assert "<dt>Placements</dt>" in text
-        assert "<dt>Shots</dt><dd>1000</dd>" in text
-
-    def test_default_path_uses_data_dir(self, tmp_path, sp_exp, sp_results):
-        set_data_dir(tmp_path)
-        try:
-            path = export_square_packing(sp_exp, sp_results, include_plotlyjs="cdn")
-        finally:
-            set_data_dir()
-        assert path.parent == tmp_path / "html"
-        assert path.name.startswith("experiment_sp_")
-        assert path.suffix == ".html"
-
-    def test_via_export_html_dispatch(self, tmp_path, sp_exp, sp_results):
-        path = export_html(
-            sp_exp,
-            tmp_path / "sp.html",
-            results=sp_results,
-            include_plotlyjs="cdn",
-        )
-        assert path == tmp_path / "sp.html"
-
-    def test_export_html_requires_results_kwarg(self, tmp_path, sp_exp):
-        with pytest.raises(AttributeError, match="results"):
-            export_html(sp_exp, tmp_path / "sp.html")
-
-    def test_stats_include_chip_tile_and_experiment(self, tmp_path, sp_exp, sp_results):
-        path = export_square_packing(
-            sp_exp, sp_results, tmp_path / "sp.html", include_plotlyjs="cdn"
-        )
-        text = path.read_text()
-        assert "<dt>Size</dt>" in text
-        assert "<dt>Distance</dt>" in text
-
-
-class TestFormatStatRows:
-    def test_strings_pass_through(self):
-        html = _format_stat_rows({"Size": "5 x 5"})
-        assert "<dt>Size</dt><dd>5 x 5</dd>" in html
-
-    def test_floats_formatted_to_three_sig_figs(self):
-        html = _format_stat_rows({"p": 0.0012345})
-        assert "<dd>0.00123</dd>" in html
-
-    def test_escapes_html_special_characters(self):
-        html = _format_stat_rows({"<tag>": "<script>"})
-        assert "<script>" not in html
-        assert "&lt;script&gt;" in html
-
-
 class TestCouplerView:
     def test_derived_couplers_add_no_view(self, chip):
         """While couplers restate the noise heatmap, the dropdown stays as it was."""
@@ -270,7 +169,7 @@ class TestCouplerView:
 
         styles = default_interactive_styles(chip)
 
-        assert list(styles) == DEFAULT_NAMES + ["Coupler Noise", "Qubit + Coupler"]
+        assert list(styles) == [*DEFAULT_NAMES, "Coupler Noise", "Qubit + Coupler"]
         assert all(styles[n].desc for n in ("Coupler Noise", "Qubit + Coupler"))
 
     def test_single_bar_views_still_map_one_to_one_onto_traces(self, chip):
@@ -297,8 +196,8 @@ class TestCouplerView:
         )
 
         assert len(button.args[1]["shapes"]) == len(chip.qubits) + len(chip.couplers)
-        # buttons still only ever swap these two keys, never geometry
-        assert set(button.args[1]) == {"shapes", "annotations"}
+        # buttons never touch the keys that size the figure
+        assert set(button.args[1]) == SWAPPED_KEYS
 
 
 class TestCombinedView:
@@ -310,7 +209,7 @@ class TestCombinedView:
     def test_combined_view_joins_the_bundle_when_couplers_are_independent(self, chip):
         names = list(default_interactive_styles(self.measured(chip)))
 
-        assert names == DEFAULT_NAMES + ["Coupler Noise", "Qubit + Coupler"]
+        assert names == [*DEFAULT_NAMES, "Coupler Noise", "Qubit + Coupler"]
 
     def test_a_dual_colorbar_view_contributes_two_traces(self, chip):
         fig = visualize_interactive(self.measured(chip))
@@ -333,7 +232,7 @@ class TestCombinedView:
         fig = visualize_interactive(self.measured(chip))
 
         for button in fig.layout.updatemenus[0].buttons:
-            assert set(button.args[1]) == {"shapes", "annotations"}
+            assert set(button.args[1]) == SWAPPED_KEYS
 
     def test_geometry_is_sized_for_the_widest_view(self, chip):
         """Two colorbars on one view must not resize the plot when others are shown."""

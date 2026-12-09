@@ -9,6 +9,10 @@ from shapely.strtree import STRtree
 from .lattice import CHECKERBOARD, Lattice
 from .models import Coord, Qubit, Tag
 
+__all__ = [
+    "Grid",
+]
+
 
 class Grid:
     """
@@ -117,10 +121,13 @@ class Grid:
     # Region selection
     # ------------------------------------------------------------------
     def select(self, region: Polygon, predicate="covers") -> Dict[Coord, Qubit]:
-        """Return all qubits whose coordinates fall within or on `region`."""
+        """Return all qubits whose coordinates satisfy `region.<predicate>(point)`.
+
+        The default, `"covers"`, includes points on the region's boundary; any other
+        Shapely binary predicate (`"contains"`, `"intersects"`, ...) may be given.
+        """
         coords, tree = self._ensure_index()
-        # predicate='covers' → region.covers(tree_item) → includes boundary points
-        indices = tree.query(region, predicate="covers")
+        indices = tree.query(region, predicate=predicate)
         return {coords[i]: self._qubits[coords[i]] for i in indices}
 
     def select_rect(
@@ -142,11 +149,10 @@ class Grid:
     def select_rect_difference(
         self, origin_A: Coord, bound_A: Coord, origin_B: Coord, bound_B: Coord
     ):
-        # B is grown by half a cell because `difference` yields a closed polygon and
-        # `select` covers boundary points, so B's own outermost qubits would otherwise
-        # survive the subtraction. The margin stays below one coordinate step on a dense
-        # lattice, so it never reaches into a neighbour's qubits.
-        margin = self.lattice.keepout_margin
+        # `difference` yields a closed polygon and `select` covers boundary points, so B
+        # is grown past its own outermost qubits. Half a coordinate step stops short of
+        # the next integer coordinate, where a neighbouring tile's qubits may sit.
+        margin = 0.5
         box_A = box(origin_A[0], origin_A[1], bound_A[0], bound_A[1])
         box_B = box(
             origin_B[0] - margin,
@@ -163,25 +169,13 @@ class Grid:
     def is_empty_region_subset(
         self, origin_A: Coord, bound_A: Coord, origin_B: Coord, bound_B: Coord
     ):
-        region = self.select_rect_difference(
-            origin_A, bound_A, origin_B, bound_B
-        ).values()
-
-        for q in region:
-            if q.is_active():
-                return False
-            else:
-                continue
-        return True
+        region = self.select_rect_difference(origin_A, bound_A, origin_B, bound_B)
+        return not any(q.is_active() for q in region.values())
 
     def is_empty_region(self, origin: Coord, bound: Coord) -> bool:
         """
         Check if the specified rectangular region of the chip is free, with the `origin` being the top left corner and `bound` being the bottom right corner.
         A region is empty if all qubits in rectangle are inactive.
         """
-        for q in self.select_rect(origin[0], origin[1], bound[0], bound[1]).values():
-            if q.is_active():
-                return False
-            else:
-                continue
-        return True
+        region = self.select_rect(origin[0], origin[1], bound[0], bound[1])
+        return not any(q.is_active() for q in region.values())

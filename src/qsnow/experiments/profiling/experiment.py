@@ -1,51 +1,55 @@
+from __future__ import annotations
+
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from time import perf_counter
-from typing import Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 import sinter
 from stim import Circuit
 
 from qsnow.experiments.experiment import Experiment, ResultsLike
-from qsnow.experiments.sampling import (  # noqa: F401  (re-exported for callers)
-    DEFAULT_SAMPLING_BATCH_SIZE,
-    ErrorFloorSampler,
+from qsnow.experiments.profiling.runs import (
+    ProfileRun,
+    ProfileRunSet,
+    profile_label,
 )
+from qsnow.experiments.sampling import DEFAULT_SAMPLING_BATCH_SIZE, ErrorFloorSampler
+from qsnow.helpers.paths import PathLike, using_data_dir
 from qsnow.interface.chip import Chip, LogicalTile
 from qsnow.interface.models import Coord
-from qsnow.visualize import (
-    VisualizationStyle,
-    custom_heatmap_style,
-    noise_heatmap_style,
-    packing_profile_style,
-    visualize_interactive,
-)
+
+if TYPE_CHECKING:
+    from qsnow.visualize.visualize import VisualizationStyle
+
+__all__ = [
+    "ProfilingExp",
+]
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass
-class SquarePackingExp(Experiment):
+class ProfilingExp(Experiment):
     chip: Chip
     tile: LogicalTile
     profile: List[Coord] = field(default_factory=list)
     results: Dict = field(default_factory=dict)
 
     def __post_init__(self):
-        # NOTE - probably a better way to do this, but  safest to always create a copy so as to not accidentally work on the same chip
+        # run() places and moves the tile, so work on copies, never the caller's
         self.tile = self.tile.copy()
         self.chip = self.chip.copy()
+        results = self.results  # Experiment.__init__ resets it
         super().__init__()
+        self.results = results
         if not self.profile:
-            self.profile = self._generate_profile(self.chip, self.tile)
+            self.profile = self.chip.candidate_placements(self.tile)
 
-    # ------------------------------------------------------------------
-    # Profile generation
-    # ------------------------------------------------------------------
-
-    def _generate_profile(self, chip: Chip, tile: LogicalTile) -> List[Coord]:
-        return chip.candidate_placements(tile)
+    # TODO (qol - low) make this more concise/informative
+    def _default_progress_title(self) -> str:
+        return f"Profiling - Tile({self.tile.spec.generator_args})"
 
     # ------------------------------------------------------------------
     # Simulation
@@ -135,7 +139,6 @@ class SquarePackingExp(Experiment):
                 for s in run.stats
             }
             # TODO - the stats is stored in config rn but will need to be moved to it's own subdictionary, which will likely require a migration
-            # TODO - create minor versioning in the serialize code
             self.config.update(
                 **sampler.run_config(),
                 stats={
@@ -148,9 +151,69 @@ class SquarePackingExp(Experiment):
 
         return self.results
 
+    @classmethod
+    def sweep(
+        cls,
+        chip: Chip,
+        tiles: Sequence[LogicalTile],
+        *,
+        label: str = "",
+        directory: Optional[PathLike] = None,
+        save: bool = True,
+        **run_kwargs,
+    ) -> ProfileRunSet:
+        """Profile each of `tiles` across `chip`, one experiment per code distance.
+
+        Each distance's experiment is named `profile_label(label, d, chip)`, and with
+        `save` its experiment and results flakes are written under that name, which is
+        what `load_profile_runs(label=label)` reads back. A fresh sweep and a reload of
+        it are therefore interchangeable.
+
+        Args:
+            chip: The chip to profile; each experiment works on its own copy.
+            tiles: One tile per code distance; every `spec.distance` must be distinct.
+            label: The sweep's name, the prefix of every experiment and flake name.
+            directory: Where the flakes are saved. Defaults to the configured data root.
+            save: Whether to write each distance's flakes.
+            **run_kwargs: Passed to every `run()`.
+
+        Returns:
+            The sweep's runs, keyed by distance.
+
+        Raises:
+            ValueError: If a tile has no distance, or two tiles share one.
+        """
+        distances = [tile.spec.distance for tile in tiles]
+        if None in distances or len(set(distances)) != len(distances):
+            raise ValueError(
+                "A sweep keys its runs by code distance, so every tile needs a distinct "
+                f"`spec.distance`; got {distances}."
+            )
+
+        runs: ProfileRunSet = {}
+        t_start = perf_counter()
+        with using_data_dir(directory if save else None):
+            for tile, d in zip(tiles, distances):
+                exp = cls(chip, tile)
+                name = profile_label(label, d, exp.chip)
+                exp.tag.name = name
+                logger.info(f"Profiling distance {d}...")
+                exp.run(**run_kwargs)
+                if save:
+                    logger.info(f"Experiment saved to {exp.save(label=name)}")
+                    logger.info(f"Results saved to {exp.save_results(label=name)}")
+                runs[d] = ProfileRun(
+                    distance=d, experiment=exp, results=exp._results_record()
+                )
+        logger.info(
+            f"Profiled {len(tiles)} distance(s) in {perf_counter() - t_start:.3g}s."
+        )
+        return runs
+
     # ------------------------------------------------------------------
-    # Simulation
+    # Display
     # ------------------------------------------------------------------
+
     def summary(self) -> Dict[str, object]:
         """Compact facts describing the experiment, for display surfaces
         (visualization headers, HTML exports, reprs)."""
@@ -185,26 +248,28 @@ class SquarePackingExp(Experiment):
         self, results: Optional[ResultsLike] = None
     ) -> Dict[str, VisualizationStyle]:
         """The view bundle for `show`: chip-level views plus LER/placement results."""
+        from qsnow.visualize.visualize import (
+            custom_heatmap_style,
+            noise_heatmap_style,
+            packing_profile_style,
+        )
+
         ler_map = {
             k: v["ler"] for k, v in self._results_record(results).results.items()
         }
         bounds_map = self._bounds_for_candidate_placements()
         avg_per_map = self._average_per_for_candidate_placements()
-        base_map = {
-            k: f"{k} → {bounds_map.get(k) if bounds_map.get(k) else k}"
-            for k in self.profile
-        }
-
+        base_map = {k: f"{k} → {bounds_map[k]}" for k in self.profile}
         profile = {
             loc: {
-                "base": f"{loc} → {bounds_map.get(loc) if bounds_map.get(loc) else loc}",
+                "base": base_map[loc],
                 "ler": ler_map.get(loc),
-                "bound": bounds_map.get(loc),
+                "bound": bounds_map[loc],
             }
             for loc in self.profile
         }
 
-        styles = {
+        return {
             "PER": noise_heatmap_style(
                 self.chip, desc="Heatmap of each qubit's physical error rate (PER)."
             ),
@@ -229,14 +294,14 @@ class SquarePackingExp(Experiment):
             ),
         }
 
-        return styles
-
     def show(
         self,
         results: Optional[ResultsLike] = None,
         *,
         extra_styles: Optional[Mapping[str, VisualizationStyle]] = None,
     ):
+        from qsnow.visualize.interactive import visualize_interactive
+
         styles = self._interactive_styles(results)
         styles.update(extra_styles or {})
         visualize_interactive(

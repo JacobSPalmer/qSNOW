@@ -12,50 +12,33 @@ and `Figure.savefig` matter more than hover/zoom.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
-from dataclasses import dataclass
-from pathlib import Path
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    Dict,
-    List,
-    Literal,
-    Optional,
-    Tuple,
-    Union,
-)
+from collections.abc import Sequence
+from datetime import timedelta
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
 
 import numpy as np
 
-from ._captions import chip_headline, chip_suptitle
+from qsnow.experiments.profiling.runs import (
+    DEFAULT_DISTANCES,
+    ProfileRun,
+    ProfileRunSet,
+    load_profile_runs,
+)
+from qsnow.helpers.paths import PathLike
+
+from ._captions import chip_headline, figure_title, noise_model_name
+from ._figures import finish_figure
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from matplotlib.figure import Figure
 
-    from qsnow.experiments import Experiment, ExperimentResults
     from qsnow.interface.chip import Chip
-    from qsnow.visualize.visualize import VisualizationStyle
 
 __all__ = [
-    "ProfileRun",
-    "load_profile_runs",
     "ler_cdf",
     "ler_histogram",
     "ler_table",
 ]
-
-PathLike = Union[str, Path]
-
-# Flake filename globs written by `Experiment.save()` / `Experiment.save_results()`.
-_EXPERIMENT_PATTERN = "experiment*_d{d}*"
-_RESULTS_PATTERN = "result*_d{d}*"
-
-# Distances the DATE sweeps profile by default.
-_DEFAULT_DISTANCES = (3, 5, 7, 9, 11, 13, 15, 17)
 
 # Max histogram columns before wrapping onto another row.
 _MAX_HIST_COLS = 4
@@ -90,197 +73,6 @@ _LEGEND_SWATCH_COLOR = "0.25"
 _FALLBACK_LABELS = ("profiled", "baseline")
 # Gap, in axes fractions, between two legends stacked in the same corner.
 _LEGEND_STACK_PAD = 0.015
-
-# Confidence level of the per-placement LER interval (`ProfileRun.ler_intervals`). The
-# interval is the Wilson score interval (Wilson 1927), the textbook binomial interval that
-# behaves at small counts, so a placement held at the sampler's 30-error floor gets an
-# honest, asymmetric bound, and a zero-error placement gets `low = 0, high ~= 3/shots`
-# (the rule of three). `sinter.fit_binomial` was considered and passed over: it returns a
-# likelihood-ratio interval keyed by a Bayes factor rather than a confidence level, so
-# it cannot be quoted as "95%" in a caption.
-_INTERVAL_CONFIDENCE = 0.95
-
-
-# ------------------------------------------------------------------
-# Loading
-# ------------------------------------------------------------------
-
-
-@contextmanager
-def _data_dir(directory: Optional[PathLike]) -> Iterator[None]:
-    """Point `serialize`'s global data root at `directory` for the duration of the block.
-
-    The root is process-global state, so restore it on the way out - otherwise plotting
-    one directory silently redirects every later export/import in the session.
-    """
-    # deferred import: qsnow.helpers.serialize imports qsnow.experiments, which imports
-    # qsnow.visualize - importing it at module level would close that cycle.
-    from qsnow.helpers import serialize
-
-    if directory is None:
-        yield
-        return
-
-    previous = serialize.get_data_dir()
-    serialize.set_data_dir(directory)
-    try:
-        yield
-    finally:
-        serialize.set_data_dir(previous)
-
-
-@dataclass(frozen=True)
-class ProfileRun:
-    """One distance's profiling sweep: the experiment setup plus its results flake."""
-
-    distance: int
-    experiment: Experiment
-    results: ExperimentResults
-
-    @property
-    def chip(self) -> Chip:
-        chip = getattr(self.experiment, "chip", None)
-        if chip is None:
-            raise AttributeError(
-                f"{type(self.experiment).__name__} has no chip, so its results cannot "
-                "be profiled."
-            )
-        return chip
-
-    @property
-    def lers(self) -> np.ndarray:
-        """Logical error rate per tile placement."""
-        return np.array(
-            [
-                # newer flakes store `ler` outright; older ones only have the raw counts
-                entry.get("ler", entry["errors"] / entry["shots"])
-                for entry in self.results.results.values()
-            ],
-            dtype=float,
-        )
-
-    @property
-    def error_counts(self) -> np.ndarray:
-        """Raw logical error count per tile placement."""
-        return np.array(
-            [entry["errors"] for entry in self.results.results.values()], dtype=float
-        )
-
-    @property
-    def shots(self) -> Optional[int]:
-        return self.results.run_config.get("shots")
-
-    def ler_intervals(
-        self, confidence: float = _INTERVAL_CONFIDENCE
-    ) -> Tuple[np.ndarray, np.ndarray]:
-        """`(low, high)` Wilson score bounds on each placement's LER, in `lers` order.
-
-        Computed from the stored `errors`/`shots` counts, so it needs no re-run. This is
-        the measurement uncertainty on each placement; the sweep itself visits every
-        valid placement, so there is no sampling uncertainty on the distribution.
-        """
-        from scipy.stats import binomtest
-
-        bounds = [
-            binomtest(int(entry["errors"]), int(entry["shots"])).proportion_ci(
-                confidence_level=confidence, method="wilson"
-            )
-            for entry in self.results.results.values()
-        ]
-        return (
-            np.array([b.low for b in bounds], dtype=float),
-            np.array([b.high for b in bounds], dtype=float),
-        )
-
-    def values(self, scope: Literal["ler", "errors"] = "ler") -> np.ndarray:
-        return self.lers if scope == "ler" else self.error_counts
-
-    def stats(self) -> Dict[str, float]:
-        """Spread of this run's LERs. `ratio` is `inf` when some placement saw no errors."""
-        lers = self.lers
-        lo, hi = float(lers.min()), float(lers.max())
-        return {
-            "n": float(lers.size),
-            "min": lo,
-            "max": hi,
-            "range": hi - lo,
-            "ratio": hi / lo if lo else float("inf"),
-            "mean": float(lers.mean()),
-            # stdev is undefined for a single sample; report 0 rather than raising
-            "stdev": float(lers.std(ddof=1)) if lers.size > 1 else 0.0,
-            "zeros": float(np.count_nonzero(lers == 0)),
-        }
-
-    # ------------------------------------------------------------------
-    # Interactive views of the flakes behind this run
-    # ------------------------------------------------------------------
-
-    def show(
-        self,
-        *,
-        chip_only: bool = False,
-        extra_styles: Optional[Mapping[str, VisualizationStyle]] = None,
-    ) -> None:
-        """Open the interactive plotly view of the flakes behind this run.
-
-        By default this is the experiment's own view - for a packing sweep, the LER
-        heatmap over every placement. `chip_only` shows just the chip the sweep ran on
-        (layout / status / noise), which is the setup rather than the outcome.
-        """
-        if chip_only:
-            self.chip.show(interactive=True, extra_styles=extra_styles)
-            return
-        try:
-            self.experiment.show(self.results, extra_styles=extra_styles)
-        except NotImplementedError:
-            # a bare Experiment, or a subclass that has not implemented show(); the
-            # chip it ran on is still worth putting on screen
-            self.chip.show(interactive=True, extra_styles=extra_styles)
-
-    def export(
-        self, path: Optional[PathLike] = None, *, chip_only: bool = False, **kwargs
-    ):
-        """Write the same view to a standalone interactive HTML page, returning its path.
-
-        Mirrors `show()`: the experiment's view by default, the chip's with `chip_only`.
-        Extra keyword arguments (`styles`, `title`, `label`, `include_plotlyjs`) are
-        forwarded to `qsnow.visualize.interactive.export_html`.
-        """
-        # deferred: interactive.py pulls in the experiment stack, which imports this
-        # package - the same cycle every other qsnow import in this module dodges
-        from qsnow.visualize.interactive import export_html
-
-        if chip_only:
-            return export_html(self.chip, path, **kwargs)
-        return export_html(self.experiment, path, results=self.results, **kwargs)
-
-
-def load_profile_runs(
-    distances: Sequence[int] = _DEFAULT_DISTANCES,
-    directory: Optional[PathLike] = None,
-) -> Dict[int, ProfileRun]:
-    """Load the latest experiment/results flake pair for each distance in `distances`.
-
-    `directory` temporarily overrides the serialize data root; omit it to read from
-    whatever root is already configured. Raises `FileNotFoundError` if either flake is
-    missing for a requested distance.
-    """
-    from qsnow.helpers import serialize
-
-    with _data_dir(directory):
-        return {
-            d: ProfileRun(
-                distance=d,
-                experiment=serialize.import_latest(
-                    _EXPERIMENT_PATTERN.format(d=d), silent=True
-                ),
-                results=serialize.import_latest(
-                    _RESULTS_PATTERN.format(d=d), silent=True
-                ),
-            )
-            for d in distances
-        }
-
 
 # ------------------------------------------------------------------
 # Plot helpers
@@ -320,28 +112,6 @@ def _draw_band(ax, run: ProfileRun, color, alpha: float) -> None:
         alpha=alpha,
         linewidth=0,
     )
-
-
-def _finish_figure(
-    fig: Figure, save: Optional[PathLike], show: bool
-) -> Optional[Figure]:
-    """Save, show, and/or return `fig` - the one place the figure functions end.
-
-    `save` writes the figure (parent directories created) before anything is shown, at
-    the dpi the figure was made with. `show=True` then draws it and returns `None`:
-    returning the figure too would draw it a second time, since a notebook renders a
-    returned `Figure` on top of what `plt.show()` already drew.
-    """
-    import matplotlib.pyplot as plt
-
-    if save is not None:
-        path = Path(save)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(path)
-    if show:
-        plt.show()
-        return None
-    return fig
 
 
 def _style_box(
@@ -412,8 +182,6 @@ def _whisker_layout(
     factor as its total height, so the figure keeps its aspect ratio and simply gets
     larger rather than turning into a tall strip.
     """
-    if box_scale <= 0:
-        raise ValueError(f"box_scale must be > 0, got {box_scale}")
     cdf_height, box_height = _CDF_HEIGHT[paired], _BOX_HEIGHT[paired] * box_scale
     growth = (cdf_height + box_height) / (_CDF_HEIGHT[paired] + _BOX_HEIGHT[paired])
     figsize = (_FIG_WIDTH * growth, cdf_height + box_height)
@@ -453,16 +221,15 @@ def _series_labels(
     """Name the profiled and baseline series, preferring each chip's noise-model name.
 
     `override` wins outright. Otherwise the names come from the flake, the same source
-    `_captions.noise_caption` reads - "normal contour" vs "uniform homogeneous" on the DATE
-    sweeps. A chip with no recorded model falls back to generic names: labelling the
+    `_captions.noise_caption` reads, such as "normal contour" vs "uniform homogeneous". A
+    chip with no recorded model falls back to generic names: labelling the
     figure "custom vs custom" would say less than "profiled vs baseline".
     """
     if override is not None:
         return override
 
     def name(run: ProfileRun, fallback: str) -> str:
-        model = run.chip.summary().get("noise_model") or {}
-        recorded = model.get("name")
+        recorded = noise_model_name(run.chip)
         return recorded if recorded and recorded != "custom" else fallback
 
     return name(primary, _FALLBACK_LABELS[0]), name(baseline, _FALLBACK_LABELS[1])
@@ -474,8 +241,7 @@ def _keep_legend(ax, legend) -> None:
     `Axes.legend` *replaces* the axes' legend rather than adding alongside it; re-adding
     the old one as a plain artist is what lets two legends share a panel.
     """
-    if legend is not None:
-        ax.add_artist(legend)
+    ax.add_artist(legend)
 
 
 def _axes_frac(ax, artist):
@@ -499,7 +265,7 @@ def _pin_legend(ax, legend, x: float, y: float, loc: str) -> None:
     legend.borderaxespad = 0.0
 
 
-def _stack_legend(ax, anchor, handles, labels: Sequence[str], **kwargs):
+def _stack_legend(ax, anchor, handles, labels: Sequence[str], **kwargs) -> None:
     """Add a second legend to `ax`, stacked beneath `anchor` rather than in a fixed corner.
 
     `loc="best"` scores the candidate corners against the axes' lines and patches only -
@@ -528,27 +294,23 @@ def _stack_legend(ax, anchor, handles, labels: Sequence[str], **kwargs):
     _pin_legend(ax, key, x, bb.y0 - _LEGEND_STACK_PAD, f"upper {side}")
     ax.figure.canvas.draw()
 
-    floor = _axes_frac(ax, key).y0 < 0  # the key overhangs the bottom of the panel
-    if floor:
+    lift = 0.0
+    if _axes_frac(ax, key).y0 < 0:  # the key overhangs the bottom of the panel
         # slide the pair up as a unit: the key keeps the corner `anchor` had chosen and
         # `anchor` sits on top of it, so the reading order is unchanged either way
         _pin_legend(ax, key, x, bb.y0, f"lower {side}")
         lift = _axes_frac(ax, key).height + _LEGEND_STACK_PAD
-    else:
-        lift = 0.0
 
     # freeze `anchor` - "best" re-resolves on every draw, and would otherwise slide out
     # from under the key on the next one
     _pin_legend(ax, anchor, x, bb.y0 + lift, f"lower {side}")
-    return key
 
 
 def _add_convention_legends(
     ax_cdf,
     ax_box,
     labels: Tuple[str, str],
-    *,
-    anchor=None,
+    anchor,
     key_loc: Optional[str] = None,
 ) -> None:
     """Add the profiled-vs-baseline key to whichever panels were drawn.
@@ -565,28 +327,24 @@ def _add_convention_legends(
     from matplotlib.patches import Patch
 
     grey = _LEGEND_SWATCH_COLOR
-    if ax_cdf is not None:
-        handles = [
-            Line2D([], [], color=grey, lw=2.5, alpha=_PRIMARY_ALPHA),
-            Line2D(
-                [],
-                [],
-                color=grey,
-                lw=2.5,
-                alpha=_BASELINE_STEP_ALPHA,
-                linestyle=_BASELINE_LINESTYLE,
-            ),
-        ]
-        if key_loc is None and anchor is not None:
-            _stack_legend(ax_cdf, anchor, handles, labels, framealpha=0.95)
-        else:
-            _keep_legend(ax_cdf, anchor if anchor is not None else ax_cdf.get_legend())
-            ax_cdf.legend(
-                handles,
-                list(labels),
-                loc=key_loc or "lower right",
-                framealpha=0.95,
-            )
+    handles = [
+        Line2D([], [], color=grey, lw=2.5, alpha=_PRIMARY_ALPHA),
+        Line2D(
+            [],
+            [],
+            color=grey,
+            lw=2.5,
+            alpha=_BASELINE_STEP_ALPHA,
+            linestyle=_BASELINE_LINESTYLE,
+        ),
+    ]
+    if key_loc is None:
+        _stack_legend(ax_cdf, anchor, handles, labels, framealpha=0.95)
+    else:
+        _keep_legend(ax_cdf, anchor)
+        ax_cdf.legend(
+            handles, list(labels), loc=key_loc or "lower right", framealpha=0.95
+        )
 
     if ax_box is not None:
         ax_box.legend(
@@ -604,13 +362,10 @@ def _add_convention_legends(
         )
 
 
-def _suptitle(headline: str, run: ProfileRun, add_title: str = "") -> str:
-    """The shared chip caption (`_captions.chip_suptitle`), fed from a run."""
-    return chip_suptitle(headline, run.chip, run.shots, add_title)
-
-
-def _chip_headline(run: ProfileRun, subject: str) -> str:
-    return chip_headline(run.chip, subject)
+def _run_title(run: ProfileRun, subject: str, add_title: str, title: bool) -> str:
+    """The shared figure title (`_captions.figure_title`) of `subject` on `run`."""
+    headline = chip_headline(run.chip, subject)
+    return figure_title(headline, run.chip, run.shots, add_title, title=title)
 
 
 def _print_run_stats(run: ProfileRun) -> None:
@@ -620,6 +375,7 @@ def _print_run_stats(run: ProfileRun) -> None:
         f"\t pdif= {s['ratio']:.5g};"
         f"\t mean={s['mean']:.5f};"
         f"\t dev={s['stdev']:.5f}"
+        f"\t time={timedelta(seconds=int(s['runtime']))}"
     )
 
 
@@ -628,15 +384,70 @@ def _print_chip_stats(chip: Chip) -> None:
     print(f"\nChip(mean={p.mean()}, dev={p.std(ddof=1)}, min={p.min()}, max={p.max()})")
 
 
+def _resolve_runs(
+    distances: Optional[Sequence[int]],
+    directory: Optional[PathLike],
+    run_set: Optional[ProfileRunSet],
+    *,
+    label: Optional[str] = None,
+    partial: bool = False,
+) -> ProfileRunSet:
+    """Return the runs a figure draws, keyed by distance in drawing order.
+
+    The runs come from `run_set` when one is given, and are otherwise loaded from
+    `directory` with `load_profile_runs`.
+
+    Args:
+        distances: The distances to draw, in order. `None` means `DEFAULT_DISTANCES`
+            when loading, and every distance in `run_set`, ascending, otherwise.
+        directory: The data folder to load from; must be `None` with `run_set`.
+        run_set: Runs already in memory, such as `ProfilingExp.sweep` returns.
+        label: The sweep to load when `directory` holds more than one.
+        partial: Let `run_set` lack some of `distances`, which are then left out.
+
+    Returns:
+        The selected runs, ordered as `distances`.
+
+    Raises:
+        ValueError: If both `directory` and `run_set` are given, if `run_set` lacks
+            one of `distances` (unless `partial`), or if no run is left to draw.
+    """
+    if run_set is None:
+        return load_profile_runs(
+            DEFAULT_DISTANCES if distances is None else distances,
+            directory,
+            label=label,
+        )
+    if directory is not None:
+        raise ValueError(
+            "Pass either a directory to load runs from or an in-memory run set, "
+            "not both."
+        )
+    wanted = sorted(run_set) if distances is None else list(distances)
+    missing = [d for d in wanted if d not in run_set]
+    if missing and not partial:
+        raise ValueError(
+            f"The run set has no run for distance(s) {missing}; "
+            f"it holds {sorted(run_set)}."
+        )
+    runs = {d: run_set[d] for d in wanted if d in run_set}
+    if not runs:
+        raise ValueError(f"No runs to draw for distances {wanted}.")
+    return runs
+
+
 # ------------------------------------------------------------------
 # Figures
 # ------------------------------------------------------------------
 
 
 def ler_cdf(
-    distances: Sequence[int] = _DEFAULT_DISTANCES,
+    distances: Optional[Sequence[int]] = None,
     directory: Optional[PathLike] = None,
     *,
+    result_set: Optional[ProfileRunSet] = None,
+    label: Optional[str] = None,
+    limits: tuple[float | None, float | None] = (None, None),
     whisker: bool = True,
     band: bool = True,
     band_alpha: float = _BAND_ALPHA,
@@ -644,70 +455,105 @@ def ler_cdf(
     box_scale: float = 1.0,
     box_linewidth: Optional[float] = None,
     figsize: Optional[Tuple[float, float]] = None,
+    figtext: Optional[str] = None,
     baseline_dir: Optional[PathLike] = None,
+    baseline_set: Optional[ProfileRunSet] = None,
+    baseline_label: Optional[str] = None,
+    baseline_alpha: float = _BASELINE_STEP_ALPHA,
     labels: Optional[Tuple[str, str]] = None,
     legend_loc: str = "best",
     key_loc: Optional[str] = None,
-    baseline_alpha: float = _BASELINE_STEP_ALPHA,
     title: bool = True,
     add_title: str = "",
     dpi: Optional[int] = None,
-    verbose: bool = True,
+    verbose: bool = False,
     save: Optional[PathLike] = None,
     show: bool = True,
 ) -> Optional[Figure]:
     """Cumulative distribution of LER across every tile placement, one step per distance.
 
-    `whisker` adds a horizontal boxplot of the same data beneath the CDF.
-    `band` shades, in each distance's colour, the envelope of the profiled sweep's
-    per-placement 95% Wilson intervals (`ProfileRun.ler_intervals`): the ECDF of every
-    placement's lower bound out to the ECDF of its upper bound. It is the measurement
-    uncertainty on each point, not sampling uncertainty on the distribution, which visits
-    every placement. The band is widest where the sampler's error floor binds - the
-    low-LER tail of the higher distances - and near-invisible where placements saw
-    thousands of errors. The baseline overlay is drawn without a band to keep the figure
-    legible. `band_alpha` sets the band's opacity. `linewidth` sets the width of the
-    CDF steps, profiled and baseline alike (default: matplotlib's `lines.linewidth`).
-    `box_scale` stretches the whisker panel by that factor, so every box and the gap
-    between rows grow together and can never overlap; the whole figure then scales up
-    in proportion, keeping its aspect ratio.
-    `box_linewidth` sets the weight of the box edges, whiskers, caps and medians.
-    `figsize` sets the overall figure size in inches, `(width, height)`, in place of the
-    computed default; with `whisker`, `box_scale` still decides how that height is split
-    between the two panels.
-    `baseline_dir` overlays a second sweep (typically the uniform-noise baseline) in
-    each distance's color, for a like-for-like comparison: a faded dashed step in the
-    CDF, and a fainter, narrower, hatched box paired beneath the profiled one in the box
-    panel. Both series are then named in a secondary key, taking their names from
-    each chip's recorded noise model; pass `labels=(profiled, baseline)` to override.
-    `baseline_alpha` sets the opacity of that overlay's steps.
-    `verbose` prints the per-distance spread and the chip's noise summary.
+    The sweep is read from flakes under `directory`, or taken from `result_set` when
+    the runs are already in memory (`ProfilingExp.sweep()` returns one).
 
-    `title` draws the chip caption above the axes; pass `title=False` for a figure
-    going into a paper, where the caption is set in the surrounding text.
-    `add_title` appends a note to that caption (ignored when `title=False`).
+    Args:
+        distances: The distances to draw, in order. Defaults to `DEFAULT_DISTANCES`
+            when loading, and to every distance in `result_set`, ascending.
+        directory: The data folder the sweep was saved under. Defaults to the
+            configured data root. Not used with `result_set`.
+        result_set: The sweep's runs, keyed by distance, in place of `directory`.
+        label: The sweep's name, as given to `ProfilingExp.sweep(label=...)`, when
+            `directory` holds more than one sweep.
+        limits: `(low, high)` LER range of the x-axis, shared by both panels; `None`
+            leaves that end on auto.
+        whisker: Add a horizontal boxplot of the same data beneath the CDF.
+        band: Shade, in each distance's colour, the envelope of the profiled sweep's
+            per-placement 95% Wilson intervals (`ProfileRun.ler_intervals`): the ECDF
+            of every placement's lower bound out to the ECDF of its upper bound. It is
+            the measurement uncertainty on each point, not sampling uncertainty on the
+            distribution, which visits every placement. It is widest where the
+            sampler's error floor binds and near-invisible where placements saw
+            thousands of errors. The baseline is drawn without a band.
+        band_alpha: The band's opacity.
+        linewidth: Width of the CDF steps, profiled and baseline alike. Defaults to
+            matplotlib's `lines.linewidth`.
+        box_scale: Stretch the whisker panel by this factor, so every box and the gap
+            between rows grow together and cannot overlap; the whole figure scales up
+            in proportion, keeping its aspect ratio.
+        box_linewidth: Weight of the box edges, whiskers, caps and medians.
+        figsize: Overall `(width, height)` in inches, in place of the computed
+            default; with `whisker`, `box_scale` still splits the height.
+        figtext: A note set beneath the axes, inside the figure, so a saved file keeps
+            it.
+        baseline_dir: The data folder of a second sweep (typically the uniform-noise
+            baseline) to overlay in each distance's colour: a faded dashed step in the
+            CDF, and a fainter, narrower, hatched box beneath the profiled one. Both
+            series are then named in a secondary key, from each chip's recorded noise
+            model.
+        baseline_set: The baseline's runs in memory, in place of `baseline_dir`. It
+            may cover only some of the distances; the rest are drawn without one.
+        baseline_label: `label` for the baseline's folder.
+        baseline_alpha: Opacity of the baseline's steps.
+        labels: `(profiled, baseline)` names for the secondary key, overriding the
+            noise-model names.
+        legend_loc: Where the distance legend goes (default matplotlib's `"best"`).
+            The profiled/baseline key stacks directly against it, wherever it lands.
+        key_loc: Pin the profiled/baseline key to a corner of its own instead. Aiming
+            it at the corner `"best"` picks is the one combination that can collide.
+        title: Draw the chip caption above the axes; pass `False` for a figure whose
+            caption is set in the surrounding text.
+        add_title: A note appended to the caption; the whole title when `title=False`.
+        dpi: The figure's dpi, which a saved file keeps.
+        verbose: Print the per-distance spread and the chip's noise summary.
+        save: Write the figure to this path before showing it.
+        show: Show the figure; pass `False` to get the `Figure` back instead.
 
-    `legend_loc` places the distance legend (default `"best"`, matplotlib's auto
-    placement). By default the profiled/baseline key then stacks directly against it,
-    wherever it landed, so the two cannot overlap. Pass `key_loc` to pin the key to a
-    corner of its own instead - `legend_loc="upper left", key_loc="lower right"` puts
-    them in opposite corners. Aiming `key_loc` at the corner `"best"` picks is the one
-    combination that can still collide.
+    Returns:
+        The figure when `show=False`, else `None`.
 
-    `save` writes the figure to that path before showing it. Shows the figure; pass
-    `show=False` to get the `Figure` back instead, to tweak it further.
+    Raises:
+        ValueError: If a sweep is given both as a directory and in memory, or an
+            in-memory sweep lacks one of `distances`.
     """
     import matplotlib.pyplot as plt
 
-    runs = load_profile_runs(distances, directory)
-    baseline = load_profile_runs(distances, baseline_dir) if baseline_dir else None
+    if box_scale <= 0:
+        raise ValueError(f"box_scale must be > 0, got {box_scale}")
+    runs = _resolve_runs(distances, directory, result_set, label=label)
+    distances = list(runs)
+    baseline = (
+        None
+        if baseline_dir is None and baseline_set is None
+        else _resolve_runs(
+            distances, baseline_dir, baseline_set, label=baseline_label, partial=True
+        )
+    )
 
-    paired = baseline is not None
     if whisker:
-        default_size, height_ratios = _whisker_layout(paired, box_scale)
+        default_size, height_ratios = _whisker_layout(baseline is not None, box_scale)
         fig, (ax_cdf, ax_box) = plt.subplots(
             2,
             1,
+            sharex=True,
             height_ratios=height_ratios,
             figsize=figsize or default_size,
             dpi=dpi,
@@ -719,6 +565,7 @@ def ler_cdf(
     palette = plt.get_cmap("tab10")
     for i, d in enumerate(distances):
         run = runs[d]
+        base = None if baseline is None else baseline.get(d)
         lers = run.lers
         x, y = _ecdf(lers)
         color = palette(i % palette.N)
@@ -728,8 +575,8 @@ def ler_cdf(
         if band:
             _draw_band(ax_cdf, run, color, band_alpha)
 
-        if baseline is not None:
-            bx, by = _ecdf(baseline[d].lers)
+        if base is not None:
+            bx, by = _ecdf(base.lers)
             ax_cdf.step(
                 bx,
                 by,
@@ -739,13 +586,12 @@ def ler_cdf(
                 linewidth=linewidth,
             )
 
-        # both panels are drawn from the same `color`, so they cannot drift apart
         if ax_box is not None:
-            position = i + 1
-            if baseline is not None:
+            position, width = i + 1, _SOLO_BOX_WIDTH
+            if base is not None:
                 _draw_box(
                     ax_box,
-                    baseline[d].lers,
+                    base.lers,
                     position - _BOX_DODGE,
                     color,
                     _BASELINE_BOX_ALPHA,
@@ -753,25 +599,16 @@ def ler_cdf(
                     _BASELINE_HATCH,
                     linewidth=box_linewidth,
                 )
-                _draw_box(
-                    ax_box,
-                    lers,
-                    position + _BOX_DODGE,
-                    color,
-                    _PRIMARY_ALPHA,
-                    _PRIMARY_BOX_WIDTH,
-                    linewidth=box_linewidth,
-                )
-            else:
-                _draw_box(
-                    ax_box,
-                    lers,
-                    position,
-                    color,
-                    _PRIMARY_ALPHA,
-                    _SOLO_BOX_WIDTH,
-                    linewidth=box_linewidth,
-                )
+                position, width = position + _BOX_DODGE, _PRIMARY_BOX_WIDTH
+            _draw_box(
+                ax_box,
+                lers,
+                position,
+                color,
+                _PRIMARY_ALPHA,
+                width,
+                linewidth=box_linewidth,
+            )
 
         if verbose:
             _print_run_stats(run)
@@ -780,29 +617,23 @@ def ler_cdf(
     if verbose:
         _print_chip_stats(first.chip)
 
-    if title:
-        ax_cdf.set_title(
-            _suptitle(
-                _chip_headline(
-                    first, "Distribution of LER per distance=d tile profiling"
-                ),
-                first,
-                add_title,
-            )
-        )
+    caption = _run_title(
+        first, "Distribution of LER per distance=d tile profiling", add_title, title
+    )
+    if caption:
+        ax_cdf.set_title(caption)
     ax_cdf.set_ylabel("Cumulative Distribution Probability")
     ax_cdf.set_yticks([0.0, 0.5, 1.0])
     ax_cdf.set_yticks([0.25, 0.75], minor=True)
     ax_cdf.set_xscale("log")
     ax_cdf.set_ylim(0.0, 1.0)
+    ax_cdf.set_xlim(left=limits[0], right=limits[1])
     distance_legend = ax_cdf.legend(loc=legend_loc, framealpha=0.5)
     ax_cdf.grid(which="both", axis="y")
     ax_cdf.grid(which="major", axis="x")
 
     if ax_box is not None:
         ax_box.set_xscale("log")
-        # the boxes are drawn one call at a time above, so `tick_labels=` is not
-        # available - label each distance's row (or pair of rows) explicitly
         ax_box.set_yticks(range(1, len(distances) + 1), [str(d) for d in distances])
         ax_box.set_ylim(0.4, len(distances) + 0.6)
         ax_box.set_ylabel("Distance")
@@ -810,26 +641,30 @@ def ler_cdf(
     else:
         ax_cdf.set_xlabel("Logical Error Rate")
 
+    if figtext:
+        # tight_layout reserves the bottom margin a supxlabel needs, wrapped lines too
+        fig.supxlabel(figtext, wrap=True, fontsize="medium")
+
     fig.tight_layout()
 
-    # after `tight_layout`: stacking the key measures the distance legend, and a
-    # measurement taken against the pre-layout axes would leave the pair misaligned
     if baseline is not None:
         _add_convention_legends(
             ax_cdf,
             ax_box,
-            _series_labels(first, baseline[distances[0]], labels),
-            anchor=distance_legend,
-            key_loc=key_loc,
+            _series_labels(first, next(iter(baseline.values())), labels),
+            distance_legend,
+            key_loc,
         )
 
-    return _finish_figure(fig, save, show)
+    return finish_figure(fig, save, show)
 
 
 def ler_histogram(
-    distances: Sequence[int] = _DEFAULT_DISTANCES,
+    distances: Optional[Sequence[int]] = None,
     directory: Optional[PathLike] = None,
     *,
+    result_set: Optional[ProfileRunSet] = None,
+    label: Optional[str] = None,
     scope: Literal["ler", "errors"] = "ler",
     limits: Tuple[Optional[float], Optional[float]] = (None, None),
     title: bool = True,
@@ -841,20 +676,38 @@ def ler_histogram(
 ) -> Optional[Figure]:
     """A grid of per-distance histograms of LER (or raw logical error count) by placement.
 
-    `scope` picks the quantity binned; `limits` is an `(low, high)` x-range applied to
-    every subplot so distances stay directly comparable.
+    Args:
+        distances: The distances to draw, in order. Defaults to `DEFAULT_DISTANCES`
+            when loading, and to every distance in `result_set`, ascending.
+        directory: The data folder the sweep was saved under. Defaults to the
+            configured data root. Not used with `result_set`.
+        result_set: The sweep's runs, keyed by distance, in place of `directory`.
+        label: The sweep's name, as given to `ProfilingExp.sweep(label=...)`, when
+            `directory` holds more than one sweep.
+        scope: The quantity binned.
+        limits: `(low, high)` x-range applied to every subplot, so distances stay
+            directly comparable.
+        title: Draw the chip caption over the grid; pass `False` for a figure whose
+            caption is set in the surrounding text.
+        add_title: A note appended to the caption; the whole title when `title=False`.
+        bins: Bins per histogram.
+        dpi: The figure's dpi, which a saved file keeps.
+        save: Write the figure to this path before showing it.
+        show: Show the figure; pass `False` to get the `Figure` back instead.
 
-    `title` draws the chip caption over the grid; pass `title=False` for a figure
-    going into a paper. `add_title` appends a note to it (ignored when `title=False`).
+    Returns:
+        The figure when `show=False`, else `None`.
 
-    `save` writes the figure to that path before showing it. Shows the figure; pass
-    `show=False` to get the `Figure` back instead, to tweak it further.
+    Raises:
+        ValueError: If the sweep is given both as a directory and in memory, or an
+            in-memory sweep lacks one of `distances`.
     """
     import math
 
     import matplotlib.pyplot as plt
 
-    runs = load_profile_runs(distances, directory)
+    runs = _resolve_runs(distances, directory, result_set, label=label)
+    distances = list(runs)
 
     cols = min(_MAX_HIST_COLS, len(distances))
     rows = math.ceil(len(distances) / cols)
@@ -869,8 +722,7 @@ def ler_histogram(
 
     xlabel = "ler" if scope == "ler" else "# logical errors"
     for ax, d in zip(axes, distances):
-        run = runs[d]
-        values = run.values(scope)
+        values = runs[d].values(scope)
         zeros = np.count_nonzero(values == 0)
 
         ax.hist(values, bins=bins, color="skyblue", edgecolor="black")
@@ -880,14 +732,13 @@ def ler_histogram(
         ax.set_title(f"d{d} (n={values.size}, len(0)={zeros})")
         ax.set_xlim(limits[0], limits[1])
 
-    if title:
-        first = runs[distances[0]]
-        fig.suptitle(
-            _suptitle(_chip_headline(first, f"{xlabel} by count"), first, add_title)
-        )
+    first = runs[distances[0]]
+    caption = _run_title(first, f"{xlabel} by count", add_title, title)
+    if caption:
+        fig.suptitle(caption)
 
     fig.tight_layout()
-    return _finish_figure(fig, save, show)
+    return finish_figure(fig, save, show)
 
 
 # ------------------------------------------------------------------
@@ -944,13 +795,17 @@ def _compare(stat: str, profiled: float, baseline: float) -> float:
 
 
 def ler_table(
-    distances: Sequence[int] = _DEFAULT_DISTANCES,
+    distances: Optional[Sequence[int]] = None,
     directory: Optional[PathLike] = None,
     *,
-    baseline_dir: PathLike,
+    result_set: Optional[ProfileRunSet] = None,
+    label: Optional[str] = None,
+    baseline_dir: Optional[PathLike] = None,
+    baseline_set: Optional[ProfileRunSet] = None,
+    baseline_label: Optional[str] = None,
     bad: float = 0.005,
     labels: Optional[Tuple[str, str]] = None,
-    verbose: bool = True,
+    verbose: bool = False,
     explain: bool = False,
 ) -> List[Dict[str, Any]]:
     """How LER varies across placements on the profiled chip versus its baseline.
@@ -965,13 +820,44 @@ def ler_table(
     min and max over distances of the ratio for the best, median and worst placements
     and the two spreads.
 
-    Returns tidy rows `{"distance", "stat", <profiled label>, <baseline label>,
-    "ratio"}` (`"min ratio"` / `"max ratio"` in the summary block), so
-    `pandas.DataFrame(rows)` is the notebook table. `verbose` prints the same as text;
-    `explain=True` adds one line per stat saying what it means.
+    Args:
+        distances: The distances to compare, in order. Defaults to
+            `DEFAULT_DISTANCES` when loading, and to every distance in `result_set`,
+            ascending.
+        directory: The data folder the profiled sweep was saved under. Defaults to the
+            configured data root. Not used with `result_set`.
+        result_set: The profiled sweep's runs, keyed by distance, in place of
+            `directory`.
+        label: The sweep's name, as given to `ProfilingExp.sweep(label=...)`, when
+            `directory` holds more than one sweep.
+        baseline_dir: The data folder of the sweep to compare against.
+        baseline_set: The baseline's runs in memory, in place of `baseline_dir`.
+        baseline_label: `label` for the baseline's folder.
+        bad: The LER threshold the yield row counts placements at or under.
+        labels: `(profiled, baseline)` column names, overriding each chip's recorded
+            noise-model name.
+        verbose: Print the table as text.
+        explain: Also print one line per stat saying what it means.
+
+    Returns:
+        Tidy rows `{"distance", "stat", <profiled label>, <baseline label>, "ratio"}`
+        (`"min ratio"` / `"max ratio"` in the summary block), so
+        `pandas.DataFrame(rows)` is the notebook table.
+
+    Raises:
+        ValueError: If no baseline is given, a sweep is given both as a directory and
+            in memory, or an in-memory sweep lacks one of the distances.
     """
-    runs = load_profile_runs(distances, directory)
-    baseline = load_profile_runs(distances, baseline_dir)
+    if baseline_dir is None and baseline_set is None:
+        raise ValueError(
+            "ler_table compares against a baseline: pass `baseline_dir` or "
+            "`baseline_set`."
+        )
+    runs = _resolve_runs(distances, directory, result_set, label=label)
+    distances = list(runs)
+    baseline = _resolve_runs(
+        distances, baseline_dir, baseline_set, label=baseline_label
+    )
     first = distances[0]
     p_label, b_label = _series_labels(runs[first], baseline[first], labels)
 

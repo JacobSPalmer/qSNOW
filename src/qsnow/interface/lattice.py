@@ -7,12 +7,12 @@ from typing import Dict, List, Tuple
 from .models import Coord
 
 __all__ = [
-    "Lattice",
     "CHECKERBOARD",
     "SQUARE",
-    "register_lattice",
-    "lattice_by_name",
+    "Lattice",
     "known_lattices",
+    "lattice_by_name",
+    "register_lattice",
 ]
 
 
@@ -50,6 +50,22 @@ class Lattice:
     def is_site(self, coord: Coord) -> bool:
         """Whether `coord` is a position this lattice puts a qubit on."""
         return coord[0] % self.pitch == coord[1] % self.pitch
+
+    def nearest_sites(self, coord: Coord) -> List[Coord]:
+        """The sites closest to `coord`, sorted; just `[coord]` when it is a site."""
+        x, y = round(coord[0]), round(coord[1])
+        candidates = [
+            (x + dx, y + dy)
+            for dx in range(-self.pitch, self.pitch + 1)
+            for dy in range(-self.pitch, self.pitch + 1)
+            if self.is_site((x + dx, y + dy))
+        ]
+
+        def distance(c: Coord) -> float:
+            return (c[0] - coord[0]) ** 2 + (c[1] - coord[1]) ** 2
+
+        nearest = min(map(distance, candidates))
+        return sorted(c for c in candidates if distance(c) == nearest)
 
     def positions(self, length: int, height: int) -> Iterator[Coord]:
         """Every site within a `length x height` *coordinate* extent."""
@@ -117,21 +133,6 @@ class Lattice:
         return (length // self.pitch, height // self.pitch)
 
     @property
-    def keepout_margin(self) -> float:
-        """
-        Extra coordinate margin a footprint reserves beyond its own bound.
-
-        Half a cell - the space a footprint shares with the next lattice site. On the
-        checkerboard this is `1.0`, which is what keeps two tiles from being placed
-        flush against each other; it is preserved rather than dropped because existing
-        chips (and the multi-tile flakes that re-place their tiles on import) were
-        built under it. On a dense lattice it is `0.5`: large enough to defeat
-        Shapely's closed-set `covers` predicate on a footprint's own boundary, small
-        enough to never reach the neighbouring site.
-        """
-        return self.pitch / 2
-
-    @property
     def site_rule(self) -> str:
         """Human-readable statement of what makes a coordinate valid, for error text."""
         if self.pitch == 1:
@@ -182,7 +183,7 @@ class Lattice:
 CHECKERBOARD = Lattice(name="checkerboard", pitch=2)
 SQUARE = Lattice(name="square", pitch=1)
 
-_LATTICES: Dict[str, Lattice] = {l.name: l for l in (CHECKERBOARD, SQUARE)}
+_LATTICES: Dict[str, Lattice] = {lat.name: lat for lat in (CHECKERBOARD, SQUARE)}
 
 
 def register_lattice(lattice: Lattice) -> None:

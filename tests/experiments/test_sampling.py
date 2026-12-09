@@ -5,6 +5,9 @@ behaviour under test (which tasks get resampled, how stats merge) is decided by
 the sampler rather than by stochastic sampling, and no worker processes are spawned.
 """
 
+import sys
+import types
+
 import pytest
 import sinter
 import stim
@@ -13,7 +16,9 @@ from qsnow.experiments.progress import PhasedProgress
 from qsnow.experiments.sampling import (
     DEFAULT_TOPUP_SHOT_MULTIPLIER,
     ErrorFloorSampler,
+    _has_main_guard,
     _metadata_key,
+    _require_main_guard,
 )
 
 TRIVIAL_CIRCUIT = stim.Circuit("X_ERROR(0.1) 0\nM 0\nDETECTOR rec[-1]")
@@ -429,3 +434,66 @@ def test_error_floor_is_met_against_real_sinter():
     assert not run.stalled
     assert all(s.errors >= 1 for s in run.stats)
     assert all(s.shots >= 200 for s in run.stats)
+
+
+class TestMainGuard:
+    """sinter's workers re-import the main script, so a script that samples at module
+    level must fail fast with instructions instead of hanging."""
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            'if __name__ == "__main__":\n    run()\n',
+            "if '__main__' == __name__:\n    run()\n",
+            'if __name__ == "__main__" and not DRY:\n    run()\n',
+        ],
+    )
+    def test_guard_is_recognised(self, source):
+        assert _has_main_guard(source)
+
+    @pytest.mark.parametrize(
+        "source",
+        ["run()\n", '# if __name__ == "__main__":\nrun()\n', 'x = "__main__"\n'],
+    )
+    def test_missing_guard_is_recognised(self, source):
+        assert not _has_main_guard(source)
+
+    def _main_module(self, monkeypatch, file):
+        module = types.ModuleType("__main__")
+        if file is not None:
+            module.__file__ = str(file)
+        monkeypatch.setitem(sys.modules, "__main__", module)
+
+    def test_unguarded_script_raises_with_instructions(self, monkeypatch, tmp_path):
+        script = tmp_path / "sweep.py"
+        script.write_text("exp.run()\n")
+        self._main_module(monkeypatch, script)
+        with pytest.raises(RuntimeError, match=r"sweep\.py has no"):
+            _require_main_guard()
+
+    def test_guarded_script_passes(self, monkeypatch, tmp_path):
+        script = tmp_path / "sweep.py"
+        script.write_text('if __name__ == "__main__":\n    exp.run()\n')
+        self._main_module(monkeypatch, script)
+        _require_main_guard()
+
+    def test_a_script_is_decoded_as_python_decodes_it(self, monkeypatch, tmp_path):
+        """The check reads a script in the encoding Python runs it with (its coding
+        declaration, else UTF-8), not the locale's, so non-ASCII text cannot stop it."""
+        script = tmp_path / "sweep.py"
+        script.write_bytes(
+            "# -*- coding: latin-1 -*-\n# café\nexp.run()\n".encode("latin-1")
+        )
+        self._main_module(monkeypatch, script)
+        with pytest.raises(RuntimeError, match=r"sweep\.py has no"):
+            _require_main_guard()
+
+    def test_an_unreadable_script_does_not_block_a_run(self, monkeypatch, tmp_path):
+        script = tmp_path / "sweep.py"
+        script.write_bytes(b"\xff\xfe not python\n")
+        self._main_module(monkeypatch, script)
+        _require_main_guard()
+
+    def test_notebooks_and_the_repl_pass(self, monkeypatch):
+        self._main_module(monkeypatch, None)
+        _require_main_guard()

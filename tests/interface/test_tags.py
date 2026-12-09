@@ -12,11 +12,12 @@ import pytest
 import stim
 
 from qsnow.experiments.experiment import Experiment
-from qsnow.experiments.squarepacking.game import SquarePackingExp
+from qsnow.experiments.profiling.experiment import ProfilingExp
 from qsnow.helpers.serialize import export_flake, import_flake, set_data_dir
 from qsnow.interface.chip import Chip, LogicalTile
 from qsnow.interface.codes.rsc import SCTile
 from qsnow.interface.models import Tag, TileSpec
+from qsnow.interface.quilt import QuiltedChip
 from qsnow.interface.rules import InjectionRule, Ruleset
 
 
@@ -26,21 +27,29 @@ def _circuit() -> stim.Circuit:
     )
 
 
-def _square_packing() -> SquarePackingExp:
-    return SquarePackingExp(chip=Chip(5, 5), tile=SCTile(distance=3))
+def _profiling() -> ProfilingExp:
+    return ProfilingExp(chip=Chip(5, 5), tile=SCTile(distance=3))
 
 
 # factories, so each call constructs a genuinely fresh instance
 TAGGED_KINDS = {
     "Chip": lambda: Chip(2, 2),
+    "QuiltedChip": lambda: QuiltedChip({(0, 0): Chip(2, 2), (4, 0): Chip(2, 2)}),
     "LogicalTile": lambda: LogicalTile(_circuit()),
     "SCTile": lambda: SCTile(distance=3),
     "Experiment": lambda: Experiment(),
-    "SquarePackingExp": _square_packing,
+    "ProfilingExp": _profiling,
 }
 
 # kinds that go through export_json/import_json (generic Experiment included)
-SERIALIZABLE_KINDS = ["Chip", "LogicalTile", "SCTile", "Experiment", "SquarePackingExp"]
+SERIALIZABLE_KINDS = [
+    "Chip",
+    "QuiltedChip",
+    "LogicalTile",
+    "SCTile",
+    "Experiment",
+    "ProfilingExp",
+]
 
 
 @pytest.fixture(params=TAGGED_KINDS.keys())

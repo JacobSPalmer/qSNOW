@@ -39,9 +39,34 @@ def _rates(profiles):
 
 
 class TestRecipe:
-    @pytest.mark.parametrize("dist", SAMPLED + [Uniform(0.01), Custom()])
+    @pytest.mark.parametrize("dist", [*SAMPLED, Uniform(0.01), Custom()])
     def test_round_trips_through_its_record(self, dist):
         assert NoiseDistribution.from_dict(dist.as_dict()) == dist
+
+    @pytest.mark.parametrize(
+        "build",
+        [
+            lambda d: RandomGaussian(0.01, d),
+            lambda d: NormalContour(0.01, d),
+            lambda d: SkewContour(0.01, d, 1.5),
+            lambda d: LogSkewContour(0.02, d, 1.2),
+        ],
+    )
+    @pytest.mark.parametrize("deviation", [0.0, -0.001])
+    def test_non_positive_deviation_is_rejected_at_construction(self, build, deviation):
+        with pytest.raises(ValueError, match="positive deviation"):
+            build(deviation)
+
+    def test_random_gaussian_stays_under_the_rate_cap(self):
+        """Draws near the cap are truncated to it rather than failing NoiseProfile."""
+        chip = Chip(5, 5)
+        chip.generate_noise(RandomGaussian(0.74, 0.05, seed=3))
+        assert max(n.p for n in chip.noise_map.values()) <= NoiseProfile.p.max_value
+
+    @pytest.mark.parametrize("bounds", [(0.1, 0.9), (0.02, 0.01), (-0.01, 0.01)])
+    def test_random_uniform_rejects_bounds_outside_the_rate_range(self, bounds):
+        with pytest.raises(ValueError, match="RandomUniform needs bounds"):
+            RandomUniform(bounds)
 
     def test_record_names_match_the_historic_labels(self):
         assert RandomGaussian(0.01, 0.002).as_dict()["name"] == "gaussian"
@@ -103,7 +128,7 @@ class TestRecipe:
 
 
 class TestProducers:
-    @pytest.mark.parametrize("dist", SAMPLED + [Uniform(0.01)])
+    @pytest.mark.parametrize("dist", [*SAMPLED, Uniform(0.01)])
     def test_sites_cover_every_site_with_fresh_profiles_in_range(self, chip, dist):
         out = dist.sites(chip)
         lo, hi = p_bounds()
@@ -113,7 +138,7 @@ class TestProducers:
         )
         assert len({id(n) for n in out.values()}) == len(out)
 
-    @pytest.mark.parametrize("dist", SAMPLED + [Uniform(0.01)])
+    @pytest.mark.parametrize("dist", [*SAMPLED, Uniform(0.01)])
     def test_couplers_cover_every_coupler(self, chip, dist):
         out = dist.couplers(chip)
         assert out.keys() == chip.coupler_map.keys()
@@ -263,6 +288,20 @@ class TestCrossCorrelation:
         p = [c.noise.p for c in landscape.couplers]
         assert np.mean(p) == pytest.approx(0.05, rel=0.1)
         assert stats.skew(p) > 0.3
+
+    @pytest.mark.parametrize("seed", range(10))
+    def test_a_normal_contour_takes_its_own_marginal(self, seed):
+        """The legacy contour reshape centres on its input, so the latent must carry
+        the requested mean before it is reshaped."""
+        chip = Chip(6, 6)
+        chip.generate_noise(NormalContour(0.01, 0.003, seed=3))
+        chip.generate_coupler_noise(
+            NormalContour(0.05, 0.01, seed=seed), correlation=0.5
+        )
+        p = np.array([c.noise.p for c in chip.couplers])
+        assert np.isfinite(p).all() and p.min() > 0.005
+        assert p.mean() == pytest.approx(0.05, rel=0.05)
+        assert p.std() == pytest.approx(0.01, rel=0.25)
 
     def test_an_iid_distribution_can_be_correlated_too(self, landscape):
         landscape.generate_coupler_noise(

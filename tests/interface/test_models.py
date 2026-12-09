@@ -33,6 +33,9 @@ class TestQubit:
         assert qubit.type == CSSType.UNASSIGNED
         assert qubit.is_active() is False
 
+    def test_repr_of_an_unplaced_qubit(self):
+        assert "loc=None" in repr(Qubit())
+
     def test_is_active_when_status_not_inactive(self):
         qubit = Qubit(status=Status.LOGICAL)
         assert qubit.is_active() is True

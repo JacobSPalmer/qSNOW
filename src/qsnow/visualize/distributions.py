@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Dict, Literal, Optional, Tuple
 
 import numpy as np
 
-from ._captions import chip_headline, chip_suptitle
+from ._captions import chip_headline, figure_title
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -213,7 +213,8 @@ def per_histogram(
     `figsize` sets the overall figure size in inches, `(width, height)`, in place of the
     computed default. `title` draws the chip caption over the panels; pass
     `title=False` for a figure going into a paper, where the caption is set in the
-    surrounding text. `add_title` appends a note to it (ignored when `title=False`).
+    surrounding text. `add_title` appends a note to it, and is the whole title when
+    `title=False`.
 
     Shows the figure. Pass `show=False` to get the `Figure` back instead, to `savefig`
     it or tweak it further.
@@ -247,10 +248,11 @@ def per_histogram(
             # axis that would freeze the range at the first panel's data
             ax.set_xlim(limits[0], limits[1])
 
-    if title:
-        fig.suptitle(
-            chip_suptitle(chip_headline(chip, "PER by count"), chip, None, add_title)
-        )
+    caption = figure_title(
+        chip_headline(chip, "PER by count"), chip, None, add_title, title=title
+    )
+    if caption:
+        fig.suptitle(caption)
 
     fig.tight_layout()
     if show:

@@ -67,20 +67,20 @@ if TYPE_CHECKING:
     from ..chip import Chip
 
 __all__ = [
-    "NoiseDistribution",
-    "GaussianFieldDistribution",
     "ContourDistribution",
-    "Uniform",
     "Custom",
-    "RandomUniform",
-    "RandomGaussian",
-    "NormalContour",
-    "SkewContour",
+    "GaussianFieldDistribution",
     "LogSkewContour",
-    "register_distribution",
-    "distribution_from_dict",
+    "NoiseDistribution",
+    "NormalContour",
+    "RandomGaussian",
+    "RandomUniform",
+    "SkewContour",
+    "Uniform",
     "as_profile",
+    "distribution_from_dict",
     "profiles",
+    "register_distribution",
 ]
 
 _REGISTRY: Dict[str, Type[NoiseDistribution]] = {}
@@ -143,6 +143,12 @@ class NoiseDistribution(ABC):
     seed: Optional[int] = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
+        deviation = getattr(self, "deviation", None)
+        if deviation is not None and not deviation > 0:
+            raise ValueError(
+                f"{type(self).__name__} needs a positive deviation, given {deviation}; "
+                "Uniform(p) gives every component the same rate."
+            )
         if self.randomized and self.seed is None:
             self.seed = _fresh_seed()
 
@@ -309,6 +315,15 @@ class GaussianFieldDistribution(NoiseDistribution):
     def _to_rates(self, values: np.ndarray) -> np.ndarray:
         """Gaussian numbers -> error rates with the requested marginal, order preserved."""
 
+    def _latent_to_rates(self, latent: np.ndarray) -> np.ndarray:
+        """A standardised latent (mean 0, unit variance) -> error rates.
+
+        A reshape that reads only the order of its input takes the latent as it is.
+        One that also reads its location or scale overrides this to put the latent on
+        the scale of its own field first.
+        """
+        return self._to_rates(latent)
+
     def sites(self, chip: Chip) -> Dict[Coord, NoiseProfile]:
         field_ = self._gaussian_field(chip)
         return profiles(
@@ -334,7 +349,7 @@ class GaussianFieldDistribution(NoiseDistribution):
         field_ = self._gaussian_field(chip)
         own_latent = [mean(field_[e] for e in c.ends) for c in couplers]
         latent = blend_latents(site_latent, own_latent, correlation)
-        return profiles([c.ends for c in couplers], self._to_rates(latent))
+        return profiles([c.ends for c in couplers], self._latent_to_rates(latent))
 
 
 @dataclass(repr=False)
@@ -394,6 +409,16 @@ class RandomUniform(_IIDDistribution):
             kwargs = {**kwargs, "bounds": tuple(kwargs["bounds"])}
         return kwargs
 
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        low, high = self.bounds
+        _, cap = p_bounds()
+        if not 0 <= low < high <= cap:
+            raise ValueError(
+                f"RandomUniform needs bounds with 0 <= low < high <= {cap}, given "
+                f"{self.bounds}."
+            )
+
     def _target(self):
         low, high = self.bounds
         return uniform(loc=low, scale=high - low)
@@ -417,10 +442,10 @@ class RandomGaussian(_IIDDistribution):
     deviation: float
 
     def _target(self):
-        floor, _ = p_bounds()
+        floor, cap = p_bounds()
         return truncnorm(
             (floor - self.mean) / self.deviation,
-            (1 - self.mean) / self.deviation,
+            (cap - self.mean) / self.deviation,
             loc=self.mean,
             scale=self.deviation,
         )
@@ -469,6 +494,10 @@ class NormalContour(ContourDistribution):
 
     def _to_rates(self, values: np.ndarray) -> np.ndarray:
         return scale_gaussian_contour(values, self.deviation)
+
+    def _latent_to_rates(self, latent: np.ndarray) -> np.ndarray:
+        # The contour reshape centres on its input's own mean.
+        return self._to_rates(self.mean + self.deviation * np.asarray(latent))
 
 
 @register_distribution

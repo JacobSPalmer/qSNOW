@@ -13,8 +13,13 @@ ignore = [
     "PLR0913", # Do not force argument limits on existing functions
     "SIM105",  # Ignore try-except-pass to contextlib shortcuts (prevents behavioral edge cases)
     "UP006",   # Leave older type-hinting structures alone to prevent runtime type-checker crashes
-    "UP007",   
-    "UP045"
+    "UP007",
+    "UP045",
+    "UP035",   # typing.Dict/List imports are the codebase's annotation style
+    "E501",    # long lines are left to the formatter; strings and URLs may exceed it
+    "RUF001",  # Greek letters and math symbols in strings, docstrings and comments
+    "RUF002",
+    "RUF003",
 ]
 
 # Enable safe, automated fixes
@@ -23,7 +28,9 @@ unfixable = []
 
 [lint.per-file-ignores]
 # Prevent linting tools from breaking test assertions or mock setups
-"tests/**/*" = ["F841", "E501"]
+"tests/**/*" = ["F841"]
+# Package __init__ files re-export their modules' public names
+"**/__init__.py" = ["F401", "F403"]
 
 [format]
 # Enforce predictable standard formatting (matches Black specifications)

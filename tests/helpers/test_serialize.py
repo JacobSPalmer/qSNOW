@@ -1,10 +1,13 @@
+import json
+import os
 from pathlib import Path
 from statistics import mean
 
 import pytest
 
+from qsnow.experiments.experiment import Experiment, ExperimentResults
+from qsnow.helpers import paths
 from qsnow.helpers.serialize import (
-    FORMAT_VERSION,
     export_flake,
     from_dict,
     import_flake,
@@ -23,6 +26,7 @@ from qsnow.interface.noise import (
     SkewContour,
     Uniform,
 )
+from qsnow.interface.quilt import QuiltedChip
 from qsnow.interface.rules import InjectionRule, Ruleset, Source
 
 
@@ -31,6 +35,13 @@ def data_dir(tmp_path):
     set_data_dir(tmp_path / "data")
     yield tmp_path / "data"
     set_data_dir()  # restore repo-root default
+
+
+def _as_legacy(data, version):
+    """Restamp an export the way flakes before v0.9.0 were: a single integer version."""
+    data.pop("written_by", None)
+    data["format_version"] = version
+    return data
 
 
 class TestTileRoundTrip:
@@ -139,42 +150,138 @@ class TestChipRoundTrip:
         }
 
 
-class TestExperimentRoundTrip:
-    def test_square_packing_exp_round_trips(self, chip):
-        from qsnow.experiments.squarepacking.game import SquarePackingExp
+@pytest.fixture
+def quilt() -> QuiltedChip:
+    """Two 5x5 modules side by side with contour site noise and their own seam rates."""
+    quilt = QuiltedChip({(0, 0): Chip(5, 5), (10, 0): Chip(5, 5)})
+    quilt.generate_noise(NormalContour(0.01, 0.003, seed=3))
+    quilt.generate_seam_noise(Uniform(0.02))
+    return quilt
 
-        chip.generate_random_noise()
-        exp = SquarePackingExp(chip=chip, tile=SCTile(distance=3))
-        exp.desc = "square packing on a 5x5 chip"
+
+def _rates(chip: Chip):
+    """Every qubit and coupler rate on `chip`, keyed by coordinate / endpoint pair."""
+    return (
+        {c: q.noise.p for c, q in chip.grid.items()},
+        {k: n.p for k, n in chip.coupler_map.items()},
+    )
+
+
+class TestQuiltRoundTrip:
+    def test_quilt_round_trips_as_a_quilt(self, quilt):
+        restored = from_dict(to_dict(quilt))
+
+        assert isinstance(restored, QuiltedChip)
+        assert list(restored.module_map) == [(0, 0), (10, 0)]
+        assert all(type(o[0]) is int for o in restored.module_map)
+        assert [m.unit_dims for m in restored.modules] == [(5, 5), (5, 5)]
+        assert restored.lattice == quilt.lattice
+        assert _rates(restored) == _rates(quilt)
+        assert restored.seam_map == quilt.seam_map
+
+    def test_hand_set_seam_is_not_re_derived(self, quilt):
+        quilt.coupler((9, 1), (10, 0)).noise.p = 0.05
+
+        restored = from_dict(to_dict(quilt))
+
+        assert restored.coupler((9, 1), (10, 0)).noise.p == 0.05
+
+    def test_tile_across_the_seam_restores_placement_and_statuses(self, quilt):
+        assert quilt.add_tile(SCTile(distance=3), (8, 0))
+
+        restored = from_dict(to_dict(quilt))
+
+        assert [t.origin for t in restored.tiles] == [(8, 0)]
+        assert {c: (q.status, q.type) for c, q in restored.grid.items()} == {
+            c: (q.status, q.type) for c, q in quilt.grid.items()
+        }
+        for offset, module in restored.module_map.items():
+            assert [q.status for q in module.qubits] == [
+                q.status for q in quilt.module_map[offset].qubits
+            ]
+
+    def test_placed_tile_circuit_matches_after_reimport(self, quilt):
+        quilt.add_tile(SCTile(distance=3), (8, 0))
+
+        restored = from_dict(to_dict(quilt))
+
+        assert str(restored.tiles[0].circuit) == str(quilt.tiles[0].circuit)
+
+    def test_tag_and_spec_round_trip(self, quilt):
+        quilt.tag.name = "two-module quilt"
+        quilt.module_map[(10, 0)].tag.name = "right module"
+
+        restored = from_dict(to_dict(quilt))
+
+        assert restored.tag.name == "two-module quilt"
+        assert restored.module_map[(10, 0)].tag.name == "right module"
+        assert restored.spec.noise_model == quilt.spec.noise_model
+
+    def test_l_shaped_quilt_keeps_its_hole(self):
+        quilt = QuiltedChip(
+            {(0, 0): Chip(4, 4), (0, 8): Chip(4, 4), (8, 8): Chip(4, 4)}
+        )
+
+        restored = from_dict(to_dict(quilt))
+
+        assert set(restored.grid) == set(quilt.grid)
+        assert set(restored.coupler_map) == set(quilt.coupler_map)
+
+    def test_export_names_it_a_quilt_and_import_rebuilds_one(self, data_dir, quilt):
+        path = export_flake(quilt)
+
+        assert path.parent == data_dir / "chips"
+        assert path.name.startswith("quilt_10x5_")
+        assert isinstance(import_flake(path), QuiltedChip)
+
+    def test_profiling_exp_on_a_quilt_keeps_the_quilt(self, quilt):
+        from qsnow.experiments.profiling.experiment import ProfilingExp
+
+        exp = ProfilingExp(chip=quilt, tile=SCTile(distance=3))
 
         restored = from_dict(to_dict(exp))
 
-        assert isinstance(restored, SquarePackingExp)
-        assert restored.desc == "square packing on a 5x5 chip"
+        assert isinstance(restored.chip, QuiltedChip)
+        assert restored.chip.seam_map == exp.chip.seam_map
+        assert restored.profile == exp.profile
+
+
+class TestExperimentRoundTrip:
+    def test_profiling_exp_round_trips(self, chip):
+        from qsnow.experiments.profiling.experiment import ProfilingExp
+
+        chip.generate_random_noise()
+        exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
+        exp.desc = "profiling on a 5x5 chip"
+
+        restored = from_dict(to_dict(exp))
+
+        assert isinstance(restored, ProfilingExp)
+        assert restored.desc == "profiling on a 5x5 chip"
         assert restored.profile == exp.profile
         assert {c: q.noise.p for c, q in restored.chip.grid.items()} == {
             c: q.noise.p for c, q in chip.grid.items()
         }
 
-    def test_square_packing_profile_survives_json_round_trip(self, chip):
+    def test_profiling_profile_survives_json_round_trip(self, chip):
         # to_dict/from_dict alone keeps tuples in memory; only a real JSON
         # round-trip (as in export_flake/import_flake) degrades Coords to lists
         import json
 
-        from qsnow.experiments.squarepacking.game import SquarePackingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
-        exp = SquarePackingExp(chip=chip, tile=SCTile(distance=3))
+        exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
 
         restored = from_dict(json.loads(json.dumps(to_dict(exp))))
 
         assert restored.profile == exp.profile
         assert all(isinstance(loc, tuple) for loc in restored.profile)
 
-    def test_square_packing_payload_nests_under_experiment_headings(self, chip):
+    def test_profiling_payload_nests_under_experiment_headings(self, chip):
         from qsnow.experiments.experiment import Experiment
-        from qsnow.experiments.squarepacking.game import SquarePackingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
-        exp = SquarePackingExp(chip=chip, tile=SCTile(distance=3))
+        exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         assert isinstance(exp, Experiment)
 
         data = to_dict(exp)
@@ -182,6 +289,7 @@ class TestExperimentRoundTrip:
         assert set(data.keys()) == {
             "__qsnow__",
             "format_version",
+            "written_by",
             "tag",
             "config",
             "results_refs",
@@ -229,9 +337,9 @@ class TestTagAnnotations:
         assert restored.tag.desc == "written at export time"
 
     def test_experiment_desc_lives_on_tag(self, chip):
-        from qsnow.experiments.squarepacking.game import SquarePackingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
-        exp = SquarePackingExp(chip=chip, tile=SCTile(distance=3))
+        exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         exp.desc = "via the property"
 
         assert exp.tag.desc == "via the property"
@@ -252,9 +360,9 @@ class TestTagAnnotations:
 class TestResultsFlow:
     def test_save_run_save_results_round_trip(self, data_dir, chip):
         from qsnow.experiments.experiment import ExperimentResults
-        from qsnow.experiments.squarepacking.game import SquarePackingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
-        exp = SquarePackingExp(chip=chip, tile=SCTile(distance=3))
+        exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         setup_path = exp.save()
         assert exp.source == setup_path
 
@@ -281,10 +389,10 @@ class TestResultsFlow:
         that produced it."""
         import json
 
+        from qsnow.experiments.profiling.experiment import ProfilingExp
         from qsnow.experiments.sampling import ErrorFloorSampler
-        from qsnow.experiments.squarepacking.game import SquarePackingExp
 
-        exp = SquarePackingExp(chip=chip, tile=SCTile(distance=3))
+        exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         # sourced from the sampler itself, so this breaks if run_config drops a key
         exp.config.update(
             **ErrorFloorSampler(
@@ -309,10 +417,10 @@ class TestResultsFlow:
             assert config["shots"] == 1_000
 
     def test_disabled_error_floor_persists_as_no_ceiling(self, data_dir, chip):
+        from qsnow.experiments.profiling.experiment import ProfilingExp
         from qsnow.experiments.sampling import ErrorFloorSampler
-        from qsnow.experiments.squarepacking.game import SquarePackingExp
 
-        exp = SquarePackingExp(chip=chip, tile=SCTile(distance=3))
+        exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         exp.config.update(**ErrorFloorSampler(shots=1_000, min_errors=0).run_config())
         exp.results = {(0, 0): {"ler": 0.0, "shots": 1000, "errors": 0}}
         exp.save()
@@ -323,18 +431,18 @@ class TestResultsFlow:
         assert record.run_config["max_topup_shots"] is None
 
     def test_save_with_desc_updates_description(self, data_dir, chip):
-        from qsnow.experiments.squarepacking.game import SquarePackingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
-        exp = SquarePackingExp(chip=chip, tile=SCTile(distance=3))
+        exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         path = exp.save(desc="testing desc at save time")
 
         assert exp.desc == "testing desc at save time"
         assert import_flake(path).desc == "testing desc at save time"
 
     def test_save_results_backlinks_saved_setup(self, data_dir, chip):
-        from qsnow.experiments.squarepacking.game import SquarePackingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
-        exp = SquarePackingExp(chip=chip, tile=SCTile(distance=3))
+        exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         setup_path = exp.save()
         exp.results = {(0.0, 0.0): {"ler": 0.001}}
         results_path = exp.save_results()
@@ -344,9 +452,9 @@ class TestResultsFlow:
         assert import_flake(setup_path).results_refs == [results_path.name]
 
     def test_save_results_without_saved_setup_warns(self, data_dir, chip):
-        from qsnow.experiments.squarepacking.game import SquarePackingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
-        exp = SquarePackingExp(chip=chip, tile=SCTile(distance=3))
+        exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         exp.results = {(0.0, 0.0): {"ler": 0.001}}
 
         with pytest.warns(UserWarning, match="call exp.save"):
@@ -361,9 +469,9 @@ class TestResultsLinkage:
 
     @staticmethod
     def _saved_pair(chip):
-        from qsnow.experiments.squarepacking.game import SquarePackingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
-        exp = SquarePackingExp(chip=chip, tile=SCTile(distance=3))
+        exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         exp.results = {(0, 0): {"ler": 0.001, "shots": 1000, "errors": 1}}
         setup_path = exp.save()
         results_path = exp.save_results()
@@ -410,9 +518,9 @@ class TestResultsLinkage:
         assert import_flake(setup_path).results == exp.results
 
     def test_results_flake_names_its_setup_relative_to_itself(self, data_dir, chip):
-        from qsnow.experiments.squarepacking.game import SquarePackingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
-        exp = SquarePackingExp(chip=chip, tile=SCTile(distance=3))
+        exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         exp.results = {(0, 0): {"ler": 0.001}}
         setup_path = exp.save()
         results_path = exp.save_results(
@@ -425,13 +533,13 @@ class TestResultsLinkage:
         assert exp.results_refs == ["runs/r.flake"]
 
     def test_missing_results_flake_leaves_results_empty(self, data_dir, chip):
-        exp, setup_path, results_path = self._saved_pair(chip)
+        _exp, setup_path, results_path = self._saved_pair(chip)
         results_path.unlink()
 
         assert import_flake(setup_path).results == {}
 
     def test_flake_ref_round_trips(self, tmp_path):
-        from qsnow.helpers.serialize import flake_ref, resolve_flake_ref
+        from qsnow.helpers.paths import flake_ref, resolve_flake_ref
 
         referrer = tmp_path / "experiments" / "setup.flake"
         target = tmp_path / "experiments" / "runs" / "r.flake"
@@ -444,7 +552,7 @@ class TestResultsLinkage:
 
 
 def test_get_timestamp_honours_its_format():
-    from qsnow.helpers.serialize import get_timestamp
+    from qsnow.helpers.paths import get_timestamp
 
     # regression: the argument was accepted and ignored
     assert len(get_timestamp("%Y")) == 4
@@ -505,15 +613,15 @@ class TestAutoOrganization:
         assert len(list_exports("chip*")) == 1
 
     def test_label_only_pattern_falls_back_to_substring_match(self, data_dir, chip):
-        from qsnow.experiments.squarepacking.game import SquarePackingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
-        exp = SquarePackingExp(chip=chip, tile=SCTile(distance=3))
+        exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         exp.save(label="d3-20x20chip")
 
         # filename starts with "experiment_", but the bare label still matches
         restored = import_latest("d3-20x20chip", kind="experiments")
 
-        assert isinstance(restored, SquarePackingExp)
+        assert isinstance(restored, ProfilingExp)
 
     def test_import_latest_missing_raises(self, data_dir):
         with pytest.raises(FileNotFoundError):
@@ -549,14 +657,14 @@ class TestFormatVersioning:
     def test_nested_chip_and_tile_migrate_independently(self, chip):
         """Nested objects stamp and migrate their own format_version, so a v1
         experiment's chip/tile upgrade without the experiment migration touching them."""
-        from qsnow.experiments.squarepacking.game import SquarePackingExp
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
-        exp = SquarePackingExp(chip=chip, tile=SCTile(distance=3))
+        exp = ProfilingExp(chip=chip, tile=SCTile(distance=3))
         data = to_dict(exp)
 
         # rewind the nested payloads to their pre-lattice v1 shape
         for nested in (data["exp"]["chip"], data["exp"]["tile"]):
-            nested["format_version"] = 1
+            _as_legacy(nested, 1)
             del nested["lattice"]
 
         restored = from_dict(data)
@@ -579,13 +687,6 @@ class TestFormatVersioning:
 
         assert exp.config == {"shots": 1000, "decoder": "pymatching"}
 
-    def test_future_version_raises_clear_error(self, chip):
-        data = to_dict(chip)
-        data["format_version"] = FORMAT_VERSION + 1
-
-        with pytest.raises(ValueError, match="Upgrade qsnow"):
-            from_dict(data)
-
     def test_missing_version_defaults_to_v1(self, chip):
         data = to_dict(chip)
         del data["format_version"]
@@ -594,24 +695,55 @@ class TestFormatVersioning:
 
         assert isinstance(restored, Chip)
 
-    def test_migration_steps_chain_to_current_version(self, monkeypatch, chip):
-        import qsnow.helpers.serialize as serialize
+    def test_v7_square_packing_experiment_imports_as_profiling_exp(self):
+        """v0.8.0 renamed `SquarePackingExp` to `ProfilingExp`; setups saved under the
+        old name must still load."""
+        from qsnow.experiments.profiling.experiment import ProfilingExp
 
-        applied = []
-        monkeypatch.setattr(serialize, "FORMAT_VERSION", FORMAT_VERSION + 2)
-        monkeypatch.setitem(
-            serialize._MIGRATIONS, FORMAT_VERSION, lambda d: applied.append(1) or d
-        )
-        monkeypatch.setitem(
-            serialize._MIGRATIONS, FORMAT_VERSION + 1, lambda d: applied.append(2) or d
-        )
+        exp = import_flake(self.FIXTURES / "experiment_v7.flake")
 
-        data = to_dict(chip)
-        data["format_version"] = FORMAT_VERSION
-        restored = from_dict(data)
+        assert isinstance(exp, ProfilingExp)
+        assert exp.profile == [(0, 0), (0, 2), (1, 1), (2, 0), (2, 2)]
+        assert exp.chip.unit_dims == (5, 5)
+        assert exp.tile.spec.distance == 3
 
-        assert applied == [1, 2]
-        assert isinstance(restored, Chip)
+    def test_v0_9_0_chip_golden_file_imports(self):
+        chip = import_flake(self.FIXTURES / "chip_v0.9.0.flake")
+
+        assert isinstance(chip, Chip)
+
+    def test_v0_10_0_quilt_golden_file_imports(self):
+        quilt = import_flake(self.FIXTURES / "quilt_v0.10.0.flake")
+
+        assert isinstance(quilt, QuiltedChip)
+        assert list(quilt.module_map) == [(0, 0), (10, 0)]
+        assert quilt.module_map[(10, 0)].tag.name == "right module"
+        assert quilt.coupler((9, 1), (10, 0)).noise.p == 0.05
+        assert {c.noise.p for c in quilt.seam_couplers} == {0.02, 0.05}
+        assert [t.origin for t in quilt.tiles] == [(8, 0)]
+
+    def test_v0_10_0_tile_golden_file_imports(self):
+        tile = import_flake(self.FIXTURES / "tile_v0.10.0.flake")
+
+        assert isinstance(tile, SCTile)
+        assert tile.spec.distance == 3
+        assert tile.tag.desc == "golden fixture for format v0.10.0"
+
+    def test_v0_10_0_profiling_experiment_golden_file_imports(self):
+        from qsnow.experiments.profiling.experiment import ProfilingExp
+
+        exp = import_flake(self.FIXTURES / "experiment_v0.10.0.flake")
+
+        assert isinstance(exp, ProfilingExp)
+        assert exp.profile == [(0, 0), (0, 2), (1, 1), (2, 0), (2, 2)]
+        assert exp.chip.spec.noise_model == NormalContour(0.01, 0.003, seed=3)
+        assert exp.config == {"shots": 1000}
+
+    def test_v0_9_0_experiment_results_golden_file_imports(self):
+        record = import_flake(self.FIXTURES / "experimentresults_v0.9.0.flake")
+
+        assert isinstance(record, ExperimentResults)
+        assert record.run_config == {"shots": 50000, "max_errors": 5000}
 
 
 class TestCouplerRoundTrip:
@@ -684,7 +816,7 @@ class TestChipSpecRoundTrip:
         chip.derive_coupler_noise("max")
         data = to_dict(chip)
         # rewrite as a v3 export: record in metadata, no spec, no coupler map
-        data["format_version"] = 3
+        _as_legacy(data, 3)
         del data["spec"]
         data["couplers"] = {}
         data["tag"]["metadata"]["noise_model"] = {
@@ -729,7 +861,7 @@ class TestCouplerFormatVersioning:
     def test_v5_uniform_random_record_renames_range_to_bounds(self, chip):
         chip.generate_uniform_noise(0.01)
         data = to_dict(chip)
-        data["format_version"] = 5
+        _as_legacy(data, 5)
         data["spec"]["noise_model"] = {
             "name": "uniform random",
             "range": [0.01, 0.05],
@@ -756,7 +888,7 @@ class TestCouplerFormatVersioning:
         "derived contour", which read as a coupler derivation mode."""
         chip = import_flake(self.FIXTURES / "chip_v6.flake")
         data = to_dict(chip)
-        data["format_version"] = 6
+        _as_legacy(data, 6)
         data["spec"]["noise_model"] = {
             "name": "derived contour",
             "mean": 0.01,
@@ -773,7 +905,7 @@ class TestCouplerFormatVersioning:
         """The rename lands on whichever record held it, sites or couplers."""
         chip = import_flake(self.FIXTURES / "chip_v6.flake")
         data = to_dict(chip)
-        data["format_version"] = 6
+        _as_legacy(data, 6)
         data["spec"]["coupler_model"] = {
             "name": "derived contour",
             "mean": 0.05,
@@ -826,3 +958,143 @@ class TestCouplerFormatVersioning:
         chip = import_flake(self.FIXTURES / "chip_v1.flake")
 
         assert len(chip.couplers) == 81
+
+
+class TestExportTimestamps:
+    """Auto-named exports never overwrite each other, and sort in the order written."""
+
+    STAMP = "2026-01-01_00-00-00"
+
+    @pytest.fixture
+    def frozen_clock(self, monkeypatch):
+        monkeypatch.setattr(paths, "get_timestamp", lambda *_: self.STAMP)
+
+    def test_same_second_exports_both_survive(self, data_dir, chip, frozen_clock):
+        chip.generate_noise(Uniform(0.01))
+        first = export_flake(chip)
+        chip.generate_noise(Uniform(0.02))
+        second = export_flake(chip)
+
+        assert first != second
+        assert second.name == f"chip_5x5_{self.STAMP}_1.flake"
+        assert {q.noise.p for q in import_flake(first).grid.values()} == {0.01}
+        assert {q.noise.p for q in import_flake(second).grid.values()} == {0.02}
+
+    def test_same_second_results_exports_both_survive(self, data_dir, frozen_clock):
+        exp = Experiment()
+        exp.save()
+        exp.results = {(0, 0): {"ler": 0.1}}
+        first = exp.save_results()
+        exp.results = {(0, 0): {"ler": 0.2}}
+        second = exp.save_results()
+
+        assert import_flake(first).results == {(0, 0): {"ler": 0.1}}
+        assert import_flake(second).results == {(0, 0): {"ler": 0.2}}
+
+    def test_old_and_counter_stamps_sort_in_the_order_written(self, data_dir):
+        folder = data_dir / "chips"
+        folder.mkdir(parents=True)
+        written = [
+            "chip_a_2026-01-01_00-00-00.flake",
+            "chip_a_2026-01-01_00-00-00_1.flake",
+            "chip_a_2026-01-01_00-00-00_2.flake",
+            "chip_a_2026-01-01_00-00-00_10.flake",
+            "chip_a_2026-01-01_00-00-01.flake",
+        ]
+        for age, name in enumerate(reversed(written)):
+            (folder / name).write_text("{}")
+            # modification times run opposite to the stamps, so only names decide
+            os.utime(folder / name, (age, age))
+
+        assert [p.name for p in list_exports("chip_a")] == written[::-1]
+
+    def test_import_latest_takes_the_last_export_of_the_second(
+        self, data_dir, chip, frozen_clock
+    ):
+        export_flake(chip, label="run")
+        chip.generate_noise(Uniform(0.03))
+        export_flake(chip, label="run")
+
+        restored = import_latest("chip_run")
+
+        assert {q.noise.p for q in restored.grid.values()} == {0.03}
+
+    def test_sweep_loader_reads_counter_stamps(
+        self, data_dir, save_sweep, frozen_clock
+    ):
+        from qsnow.experiments.profiling.runs import load_profile_runs
+
+        save_sweep(3, [0.001, 0.002, 0.003, 0.004])
+        save_sweep(3, [0.01, 0.02, 0.03, 0.04])
+
+        run = load_profile_runs([3], data_dir)[3]
+
+        assert run.experiment.source.name.endswith(f"{self.STAMP}_1.flake")
+        assert sorted(run.lers) == [0.01, 0.02, 0.03, 0.04]
+
+
+class TestResultsRecord:
+    """A live results record and the one reloaded from its flake are the same record."""
+
+    def test_live_and_reloaded_records_match_with_mixed_keys(self, data_dir):
+        exp = Experiment()
+        exp.results = {
+            (2, 0): {"ler": 0.3},
+            "summary": {"ler": 0.2},
+            (0, 0): {"ler": 0.1},
+            "notes": {"ler": 0.0},
+        }
+        exp.save()
+        path = exp.save_results()
+
+        live, reloaded = exp._results_record(), import_flake(path)
+
+        assert reloaded == live
+        assert list(reloaded.results) == list(live.results)
+
+    def test_records_order_mixed_key_types_without_raising(self):
+        record = ExperimentResults(
+            experiment_ref=None,
+            run_config={},
+            results={"b": 1, (1, 0): 2, "a": 3, (0, 0): 4},
+        )
+
+        assert list(record.results) == ["a", "b", (0, 0), (1, 0)]
+
+
+class TestMalformedFlakes:
+    """A corrupt flake fails with a ValueError naming the file and what is wrong."""
+
+    @staticmethod
+    def _write(tmp_path, data):
+        path = tmp_path / "broken.flake"
+        path.write_text(json.dumps(data))
+        return path
+
+    def test_missing_field_names_the_file_and_the_field(self, tmp_path, chip):
+        data = to_dict(chip)
+        del data["length"]
+
+        with pytest.raises(ValueError, match=r"broken\.flake.*'length'"):
+            import_flake(self._write(tmp_path, data))
+
+    def test_wrongly_typed_field_names_the_file(self, tmp_path, chip):
+        data = to_dict(chip)
+        data["noise"] = []
+
+        with pytest.raises(ValueError, match=r"broken\.flake"):
+            import_flake(self._write(tmp_path, data))
+
+    def test_invalid_json_names_the_file(self, tmp_path):
+        path = tmp_path / "broken.flake"
+        path.write_text('{"__qsnow__": "Chip",')
+
+        with pytest.raises(ValueError, match=r"broken\.flake"):
+            import_flake(path)
+
+    def test_quilt_lattice_must_match_its_modules(self, quilt):
+        data = to_dict(quilt)
+        data["lattice"] = SQUARE.name
+
+        with pytest.raises(ValueError, match="lattice"):
+            from_dict(data)

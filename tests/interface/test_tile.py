@@ -5,6 +5,8 @@ import stim
 from qsnow.interface.chip import Chip
 from qsnow.interface.codes.rsc import SCTile
 from qsnow.interface.models import CSSType
+from qsnow.interface.noise import Uniform
+from qsnow.interface.presets import si1000
 from qsnow.interface.rules import ChannelRule, InjectionRule, Ruleset
 from qsnow.interface.tile import LogicalTile
 
@@ -70,6 +72,7 @@ def noise_before(instructions, idx) -> dict:
     return block
 
 
+@pytest.mark.filterwarnings("ignore:Tile has two-qubit gates")
 class TestNoiseInjectionOrdering:
     """`_inject_circuit_noise` is the only place noise ever enters a tile's
     circuit; these pin down the `before`/`after` behavior directly so a
@@ -134,6 +137,7 @@ class TestNoiseInjectionOrdering:
         assert out[cx_idx + 2].gate_args_copy() == [0.03]
         assert out[cx_idx + 3].gate_args_copy() == [0.04]
 
+    @pytest.mark.filterwarnings("ignore:This tile's ruleset has rules for data")
     def test_rule_with_failing_trigger_contributes_no_channels(
         self, two_qubit_circuit, chip: Chip
     ):
@@ -166,6 +170,7 @@ class TestNoiseInjectionOrdering:
 
         assert names(tile.circuit) == ["QUBIT_COORDS", "H", "DEPOLARIZE1"]
 
+    @pytest.mark.filterwarnings("ignore:This tile's ruleset has rules for data")
     def test_exclusive_rule_whose_trigger_fails_does_not_block_lower_rules(
         self, one_qubit_circuit, chip: Chip
     ):
@@ -590,15 +595,12 @@ class TestCouplerSourcedInjection:
         chip.loc((1, 1)).noise.p = 0.03
         chip.derive_coupler_noise()
 
-        rule = lambda source: Ruleset(
-            injection_rules=[
-                InjectionRule(
-                    "CX",
-                    "any",
-                    after=[ChannelRule("DEPOLARIZE2", "active", source=source)],
-                )
-            ]
-        )
+        def rule(source):
+            channel = ChannelRule("DEPOLARIZE2", "active", source=source)
+            return Ruleset(
+                injection_rules=[InjectionRule("CX", "any", after=[channel])]
+            )
+
         tile = placed(coupled_pair_circuit, chip, rule("coupler"))
         coupler_out = list(tile.circuit)[names(tile.circuit).index("CX") + 1]
         chip.pop_tile(0)
@@ -608,8 +610,11 @@ class TestCouplerSourcedInjection:
 
         assert coupler_out.gate_args_copy() == mean_out.gate_args_copy()
 
-    def test_gate_across_an_uncoupled_pair_raises(self, four_qubit_circuit, chip: Chip):
-        """(0,0) and (2,0) are both sites but two apart, so nothing couples them."""
+    def test_gate_across_an_uncoupled_pair_is_rejected(
+        self, four_qubit_circuit, chip: Chip
+    ):
+        """(0,0) and (2,0) are both sites but two apart, so nothing couples them, and
+        a coupler-priced tile cannot be placed."""
         ruleset = Ruleset(
             injection_rules=[
                 InjectionRule(
@@ -619,10 +624,8 @@ class TestCouplerSourcedInjection:
                 )
             ]
         )
-        tile = placed(four_qubit_circuit, chip, ruleset)
-
-        with pytest.raises(ValueError, match="No coupler joins"):
-            tile.circuit
+        with pytest.raises(ValueError, match=r"\(2, 0\).*does not couple"):
+            placed(four_qubit_circuit, chip, ruleset)
 
 
 class TestSurfaceCodeCouplerNoise:
@@ -662,3 +665,93 @@ class TestSurfaceCodeCouplerNoise:
         assert 0.2 in after
         assert sorted(set(before)) == [pytest.approx(0.01)]
         assert sorted(set(after)) == [pytest.approx(0.01), pytest.approx(0.2)]
+
+
+class TestUntypedTileWarning:
+    """A ruleset that selects qubits by CSS type matches nothing on an untyped tile, so
+    the noise it describes would be silently missing from the circuit."""
+
+    def test_type_based_rules_on_an_untyped_tile_warn(self, chip, surface_code_circuit):
+        tile = LogicalTile(surface_code_circuit, ruleset=si1000())
+        chip.add_tile(tile)
+        with pytest.warns(UserWarning, match="none of its qubits has a CSS type"):
+            tile.circuit
+
+    def test_a_code_tile_with_typed_qubits_does_not_warn(self, chip, recwarn):
+        tile = SCTile(3)
+        chip.add_tile(tile)
+        tile.circuit
+        assert not [w for w in recwarn if "CSS type" in str(w.message)]
+
+    def test_rules_that_ignore_types_do_not_warn(
+        self, chip, surface_code_circuit, recwarn
+    ):
+        ruleset = Ruleset(
+            [InjectionRule("H", "any", after=[ChannelRule("Z_ERROR", "all_qubits")])]
+        )
+        tile = LogicalTile(surface_code_circuit, ruleset=ruleset)
+        chip.add_tile(tile)
+        tile.circuit
+        assert not [w for w in recwarn if "CSS type" in str(w.message)]
+
+
+class TestCopyKeepsTheSubclass:
+    def test_subclass_without_its_own_copy_is_not_downgraded(
+        self, surface_code_circuit
+    ):
+        class Custom(LogicalTile):
+            pass
+
+        assert type(Custom(surface_code_circuit).copy()) is Custom
+
+
+def _rates_by_channel(circuit: stim.Circuit) -> dict[str, set[float]]:
+    rates: dict[str, set[float]] = {}
+    for instr in circuit.flattened():
+        if stim.gate_data(instr.name).is_noisy_gate and instr.gate_args_copy():
+            rates.setdefault(instr.name, set()).update(instr.gate_args_copy())
+    return rates
+
+
+def _site_rates(chip: Chip, p: float = 0.002) -> dict:
+    return {c: p for c in chip.grid}
+
+
+def _quilt_with_hand_set_rates() -> Chip:
+    from qsnow.interface.quilt import QuiltedChip
+
+    quilt = QuiltedChip({(0, 0): Chip(5, 5), (10, 0): Chip(5, 5)})
+    quilt.set_noise_map(_site_rates(quilt))
+    return quilt
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(
+            lambda: (c := Chip(10, 10)).generate_noise(Uniform(0.002)) or c,
+            id="generate_noise",
+        ),
+        pytest.param(
+            lambda: (c := Chip(10, 10)).set_noise_map(_site_rates(c)) or c,
+            id="set_noise_map",
+        ),
+        pytest.param(
+            lambda: Chip(10, 10, noise_map=_site_rates(Chip(10, 10))),
+            id="constructor",
+        ),
+        pytest.param(_quilt_with_hand_set_rates, id="quilt_across_a_seam"),
+    ],
+)
+def test_every_way_of_setting_site_rates_reaches_every_noise_channel(build):
+    """However a chip's site rates are set, a default SCTile on it must inject every
+    channel it prices, two-qubit gates included, at a nonzero rate. A rate path that
+    leaves couplers at zero would otherwise run two-qubit gates noise-free, silently."""
+    chip = build()
+    tile = SCTile(3)
+    assert chip.add_tile(tile, (6, 0) if chip.length > 10 else (0, 0))
+
+    rates = _rates_by_channel(tile.circuit)
+
+    assert set(rates) == {"X_ERROR", "DEPOLARIZE1", "DEPOLARIZE2"}
+    assert all(p > 0 for ps in rates.values() for p in ps)
