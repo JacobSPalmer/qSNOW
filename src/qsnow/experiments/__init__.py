@@ -1,3 +1,5 @@
+"""Experiments built on the qSNOW object model, and the sampling they share."""
+
 from .experiment import Experiment, ExperimentResults, ResultsLike
 from .profiling.analysis import (
     LambdaFit,

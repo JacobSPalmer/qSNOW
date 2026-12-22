@@ -1,5 +1,4 @@
-"""
-Noise distributions: the recipes that produce a chip's physical-error-rate landscape.
+"""Noise distributions: the recipes that produce a chip's physical-error-rate landscape.
 
 A `NoiseDistribution` holds the parameters of the distribution it models (and a seed),
 and produces that distribution for a chip's sites (`sites(chip)`) and couplers
@@ -98,7 +97,11 @@ def register_distribution(cls: _D) -> _D:
 
 
 def distribution_from_dict(data: Dict[str, Any]) -> NoiseDistribution:
-    """Rebuild a distribution from its `as_dict()` record."""
+    """Rebuild a distribution from its `as_dict()` record.
+
+    Raises:
+        ValueError: If the record's `name` is not a registered distribution.
+    """
     name = data.get("name")
     cls = _REGISTRY.get(name)
     if cls is None:
@@ -109,7 +112,7 @@ def distribution_from_dict(data: Dict[str, Any]) -> NoiseDistribution:
 
 
 def as_profile(value: NoiseProfile | float) -> NoiseProfile:
-    """A fresh `NoiseProfile` from a rate or a profile - the one coercion every setter uses.
+    """A fresh `NoiseProfile` from a rate or a profile; the coercion every setter uses.
 
     Copies the whole profile rather than rebuilding it from `p`, so a field added to
     `NoiseProfile` later is never silently dropped on the way onto a chip.
@@ -120,7 +123,7 @@ def as_profile(value: NoiseProfile | float) -> NoiseProfile:
 
 
 def profiles(keys: Iterable, rates: Iterable[float]) -> Dict[Any, NoiseProfile]:
-    """One fresh `NoiseProfile` per key; the single place a producer builds its output."""
+    """A fresh `NoiseProfile` per key; the one place a producer builds its output."""
     return {k: NoiseProfile(float(p)) for k, p in zip(keys, rates)}
 
 
@@ -130,12 +133,19 @@ def _fresh_seed() -> int:
 
 @dataclass(repr=False)
 class NoiseDistribution(ABC):
-    """
-    A recipe for a PER landscape: parameters, a seed, and the two producers.
+    """A recipe for a PER landscape: parameters, a seed, and the two producers.
 
-    `seed` is resolved at construction (a fresh one when None and the distribution is
-    randomized), so the object always carries the seed it will use and `as_dict()` is a
-    complete, replayable record. Equality is by recipe - parameters and seed.
+    Equality is by recipe: parameters and seed.
+
+    Args:
+        seed: RNG seed, resolved at construction (a fresh one when None and the
+            distribution is randomized), so the object always carries the seed it will
+            use and `as_dict()` is a complete, replayable record.
+
+    Attributes:
+        name: The record name a subclass registers under and labels its landscapes with.
+        randomized: Whether the distribution draws from `seed`; one that does not keeps
+            it None.
     """
 
     name: ClassVar[str]
@@ -177,6 +187,7 @@ class NoiseDistribution(ABC):
 
     @staticmethod
     def from_dict(data: Dict[str, Any]) -> NoiseDistribution:
+        """Rebuild a distribution from its `as_dict()` record."""
         return distribution_from_dict(data)
 
     @classmethod
@@ -197,8 +208,15 @@ class NoiseDistribution(ABC):
     ) -> Dict[CouplerKey, NoiseProfile]:
         """A profile for every coupler of `chip`.
 
-        `correlation` ties the coupler landscape to the site landscape the chip currently
-        holds; only distributions built on a Gaussian field can honour it.
+        Args:
+            chip: The chip whose couplers to cover.
+            correlation: Ties the coupler landscape to the site landscape the chip
+                currently holds; only distributions built on a Gaussian field can honour
+                it.
+
+        Raises:
+            ValueError: If `correlation` is given to a distribution without a Gaussian
+                field.
         """
 
     def _reject_correlation(self, correlation: Optional[float]) -> None:
@@ -219,10 +237,8 @@ class NoiseDistribution(ABC):
 class Uniform(NoiseDistribution):
     """Every site (or coupler) at the same rate `p`.
 
-    Parameters
-    ----------
-    p : float
-        The physical error rate every entry receives.
+    Args:
+        p: The physical error rate every entry receives.
     """
 
     name: ClassVar[str] = "uniform homogeneous"
@@ -230,12 +246,14 @@ class Uniform(NoiseDistribution):
     p: float
 
     def sites(self, chip: Chip) -> Dict[Coord, NoiseProfile]:
+        """Every site at `p`."""
         keys = list(chip.noise_map.keys())
         return profiles(keys, [self.p] * len(keys))
 
     def couplers(
         self, chip: Chip, *, correlation: Optional[float] = None
     ) -> Dict[CouplerKey, NoiseProfile]:
+        """Every coupler at `p`."""
         self._reject_correlation(correlation)
         keys = list(chip.coupler_map.keys())
         return profiles(keys, [self.p] * len(keys))
@@ -244,19 +262,15 @@ class Uniform(NoiseDistribution):
 @register_distribution
 @dataclass(repr=False)
 class Custom(NoiseDistribution):
-    """
-    Explicit maps supplied by the caller (floats or profiles), e.g. measured rates.
+    """Explicit maps supplied by the caller (floats or profiles), e.g. measured rates.
 
     The maps are not part of the record - a flake stores the rates themselves - so
     `as_dict()` is the name alone and a restored `Custom` carries no maps. Equality is
     therefore by name only.
 
-    Parameters
-    ----------
-    noise_map : dict, optional
-        Site coordinate -> rate or `NoiseProfile`.
-    coupler_map : dict, optional
-        Coupler key (two endpoints) -> rate or `NoiseProfile`.
+    Args:
+        noise_map: Site coordinate to rate or `NoiseProfile`.
+        coupler_map: Coupler key (two endpoints) to rate or `NoiseProfile`.
     """
 
     name: ClassVar[str] = "custom"
@@ -270,9 +284,15 @@ class Custom(NoiseDistribution):
 
     @property
     def params(self) -> Dict[str, Any]:
+        """Empty: the maps are not part of the record."""
         return {}
 
     def sites(self, chip: Chip) -> Dict[Coord, NoiseProfile]:
+        """The supplied site map, as fresh profiles.
+
+        Raises:
+            ValueError: If this distribution carries no site map.
+        """
         if self.noise_map is None:
             raise ValueError("This Custom distribution carries no site map.")
         return {c: as_profile(n) for c, n in self.noise_map.items()}
@@ -280,6 +300,12 @@ class Custom(NoiseDistribution):
     def couplers(
         self, chip: Chip, *, correlation: Optional[float] = None
     ) -> Dict[CouplerKey, NoiseProfile]:
+        """The supplied coupler map, as fresh profiles.
+
+        Raises:
+            ValueError: If this distribution carries no coupler map, or `correlation`
+                is given.
+        """
         self._reject_correlation(correlation)
         if self.coupler_map is None:
             raise ValueError("This Custom distribution carries no coupler map.")
@@ -293,11 +319,11 @@ class Custom(NoiseDistribution):
 
 @dataclass(repr=False)
 class GaussianFieldDistribution(NoiseDistribution):
-    """
-    A landscape built in two steps: a Gaussian field that carries only spatial
-    structure (`_gaussian_field`), then a reshaping of its values into the requested
-    marginal (`_to_rates`). Subclasses fill those two hooks and inherit sites, couplers,
-    and the cross-correlated coupler path.
+    """A landscape built from a Gaussian field reshaped into the requested marginal.
+
+    The field (`_gaussian_field`) carries only spatial structure; the reshape
+    (`_to_rates`) maps its values onto the marginal. Subclasses fill those two hooks
+    and inherit sites, couplers, and the cross-correlated coupler path.
 
     Couplers read the field at their two endpoints (the field lives on sites). With a
     `correlation` ρ the coupler latent is `ρ·A + √(1−ρ²)·B` - `A` the normal scores of
@@ -313,7 +339,7 @@ class GaussianFieldDistribution(NoiseDistribution):
 
     @abstractmethod
     def _to_rates(self, values: np.ndarray) -> np.ndarray:
-        """Gaussian numbers -> error rates with the requested marginal, order preserved."""
+        """Gaussian numbers -> rates with the requested marginal, order preserved."""
 
     def _latent_to_rates(self, latent: np.ndarray) -> np.ndarray:
         """A standardised latent (mean 0, unit variance) -> error rates.
@@ -325,13 +351,14 @@ class GaussianFieldDistribution(NoiseDistribution):
         return self._to_rates(latent)
 
     def sites(self, chip: Chip) -> Dict[Coord, NoiseProfile]:
+        """The Gaussian field reshaped into a rate per site."""
         field_ = self._gaussian_field(chip)
         return profiles(
             field_.keys(), self._to_rates(np.fromiter(field_.values(), float))
         )
 
     def _uncorrelated_couplers(self, chip: Chip) -> Dict[CouplerKey, NoiseProfile]:
-        """Couplers from the field alone; the branch taken when no correlation is asked."""
+        """Couplers from the field alone, for when no correlation is asked."""
         field_ = self._gaussian_field(chip)
         couplers = chip.couplers
         own = [mean(field_[e] for e in c.ends) for c in couplers]
@@ -340,6 +367,12 @@ class GaussianFieldDistribution(NoiseDistribution):
     def couplers(
         self, chip: Chip, *, correlation: Optional[float] = None
     ) -> Dict[CouplerKey, NoiseProfile]:
+        """Couplers from the field at their endpoints, optionally tied to the sites.
+
+        Raises:
+            ValueError: If `correlation` is outside [0, 1], or the chip's site rates
+                are all equal, leaving no order to correlate with.
+        """
         if correlation is None:
             return self._uncorrelated_couplers(chip)
         couplers = chip.couplers
@@ -354,14 +387,12 @@ class GaussianFieldDistribution(NoiseDistribution):
 
 @dataclass(repr=False)
 class _IIDDistribution(GaussianFieldDistribution):
-    """
-    Shared shape of the two independent-draw distributions.
+    """Shared shape of the two independent-draw distributions.
 
     Plain output keeps scipy `rvs` draws, one per entry in chip order and rounded to
-    five decimals, exactly as the original generators did, so a recorded seed
-    reproduces the identical chip. The Gaussian-field path (`_gaussian_field` +
-    `_to_rates`) is only taken when a coupler correlation is requested; it draws from
-    the same marginal by inverse transform.
+    five decimals, so a recorded seed reproduces the identical chip. The Gaussian-field
+    path (`_gaussian_field` + `_to_rates`) is only taken when a coupler correlation is
+    requested; it draws from the same marginal by inverse transform.
     """
 
     def _target(self):
@@ -390,14 +421,14 @@ class _IIDDistribution(GaussianFieldDistribution):
 @register_distribution
 @dataclass(repr=False)
 class RandomUniform(_IIDDistribution):
-    """Independent draws from a uniform distribution over `bounds = (low, high)`.
+    """Independent draws from a uniform distribution over `bounds`.
 
-    Parameters
-    ----------
-    bounds : (float, float)
-        Lower and upper rate of the interval.
-    seed : int, optional (keyword-only)
-        RNG seed; a fresh one is drawn and recorded when omitted.
+    Args:
+        bounds: `(low, high)`, the lower and upper rate of the interval.
+        seed: RNG seed; a fresh one is drawn and recorded when omitted.
+
+    Raises:
+        ValueError: If `bounds` is not `0 <= low < high <= p_bounds()[1]`.
     """
 
     name: ClassVar[str] = "uniform random"
@@ -429,12 +460,13 @@ class RandomUniform(_IIDDistribution):
 class RandomGaussian(_IIDDistribution):
     """Independent draws from a normal distribution truncated to the admissible range.
 
-    Parameters
-    ----------
-    mean, deviation : float
-        Mean and standard deviation of the (untruncated) normal, in rate units.
-    seed : int, optional (keyword-only)
-        RNG seed; a fresh one is drawn and recorded when omitted.
+    Args:
+        mean: Mean of the untruncated normal, in rate units.
+        deviation: Standard deviation of the untruncated normal, in rate units.
+        seed: RNG seed; a fresh one is drawn and recorded when omitted.
+
+    Raises:
+        ValueError: If `deviation` is not positive.
     """
 
     name: ClassVar[str] = "gaussian"
@@ -453,10 +485,13 @@ class RandomGaussian(_IIDDistribution):
 
 @dataclass(repr=False)
 class ContourDistribution(GaussianFieldDistribution):
-    """
-    A spatially correlated landscape: the field is white noise box-averaged over a
-    distance-`slope` tile footprint, so `slope` is the correlation length in unit cells.
-    Subclasses choose the reshape.
+    """A spatially correlated landscape built from box-averaged white noise.
+
+    The white noise is averaged over a distance-`slope` tile footprint, so `slope` is
+    the correlation length in unit cells. Subclasses choose the reshape.
+
+    Args:
+        slope: Correlation length in unit cells; at least 3.
     """
 
     slope: int = field(default=5, kw_only=True)
@@ -473,16 +508,17 @@ class ContourDistribution(GaussianFieldDistribution):
 @register_distribution
 @dataclass(repr=False)
 class NormalContour(ContourDistribution):
-    """A correlated landscape with a normal marginal - the original contour model.
+    """A correlated landscape with a normal marginal, soft-clipped above zero.
 
-    Parameters
-    ----------
-    mean, deviation : float
-        Mean and standard deviation of the landscape, in rate units.
-    seed : int, optional (keyword-only)
-        RNG seed; a fresh one is drawn and recorded when omitted.
-    slope : int, keyword-only, default 5
-        Correlation length in unit cells (the tile distance of the box filter); >= 3.
+    Args:
+        mean: Mean of the landscape, in rate units.
+        deviation: Standard deviation of the landscape, in rate units.
+        seed: RNG seed; a fresh one is drawn and recorded when omitted.
+        slope: Correlation length in unit cells (the tile distance of the box filter);
+            at least 3.
+
+    Raises:
+        ValueError: If `deviation` is not positive.
     """
 
     name: ClassVar[str] = "normal contour"
@@ -503,12 +539,10 @@ class NormalContour(ContourDistribution):
 @register_distribution
 @dataclass(repr=False)
 class SkewContour(ContourDistribution):
-    """
-    A correlated landscape with a skewed (Pearson III) marginal.
+    """A correlated landscape with a skewed (Pearson III) marginal.
 
-    `skew > 0` is right-skewed (a long tail of bad qubits), `skew == 0` is normal.
-    `location` pins the mean, or the median with `center="median"`. Same seed and slope
-    as `NormalContour` give the same peaks and valleys; only the values differ.
+    `skew > 0` is right-skewed (a long tail of bad qubits). Same seed and slope as
+    `NormalContour` give the same peaks and valleys; only the values differ.
 
     The three parameters are *raw-value* statistics, for synthetic sweeps in rate
     units. Measured calibration data is a bell on a *log* axis; use `LogSkewContour` for
@@ -516,20 +550,17 @@ class SkewContour(ContourDistribution):
     `(4/skew² − 1)·deviation·skew/2` above that floor, so above `skew ≈ 1.5` the
     landscape is a one-sided decline from the floor rather than a bell.
 
-    Parameters
-    ----------
-    location : float
-        The mean of the landscape (or its median with `center="median"`), in rate units.
-    deviation : float
-        Standard deviation, in rate units.
-    skew : float, default 0.0
-        Skewness of the rates; 0 is the normal distribution.
-    center : {"mean", "median"}, default "mean"
-        Which statistic `location` pins.
-    seed : int, optional (keyword-only)
-        RNG seed; a fresh one is drawn and recorded when omitted.
-    slope : int, keyword-only, default 5
-        Correlation length in unit cells; >= 3.
+    Args:
+        location: The mean of the landscape (or its median with `center="median"`), in
+            rate units.
+        deviation: Standard deviation, in rate units.
+        skew: Skewness of the rates; 0 is the normal distribution.
+        center: Which statistic `location` pins.
+        seed: RNG seed; a fresh one is drawn and recorded when omitted.
+        slope: Correlation length in unit cells; at least 3.
+
+    Raises:
+        ValueError: If `deviation` is not positive.
     """
 
     name: ClassVar[str] = "skewed contour"
@@ -551,8 +582,7 @@ class SkewContour(ContourDistribution):
 @register_distribution
 @dataclass(repr=False)
 class LogSkewContour(ContourDistribution):
-    """
-    A correlated landscape whose *logarithm* has a skewed (Pearson III) marginal.
+    """A correlated landscape whose *logarithm* has a skewed (Pearson III) marginal.
 
     This is the log-Pearson III ("LP3") distribution, the shape of the working-component
     bulk of calibration data: error rates form a slightly right-skewed bell on a log
@@ -571,23 +601,19 @@ class LogSkewContour(ContourDistribution):
     one-sided decline from the floor, not a bell. The landscape then has no failed
     components; a generated chip models the working population only.
 
-    Parameters
-    ----------
-    location : float
-        A rate: the median of the landscape (`center="median"`), or its geometric mean
-        `10 ** mean(log10 rate)` (`center="geometric"`).
-    deviation : float
-        Spread of log10(rate), in decades (its standard deviation); ~0.2-0.25 for the
-        bulk of readout and two-qubit errors on recent devices.
-    skew : float, default 0.0
-        Skewness of log10(rate); 0 is log-normal, ~0.2-1 for the bulk of calibration
-        data.
-    center : {"median", "geometric"}, default "median"
-        Which statistic `location` pins.
-    seed : int, optional (keyword-only)
-        RNG seed; a fresh one is drawn and recorded when omitted.
-    slope : int, keyword-only, default 5
-        Correlation length in unit cells; >= 3.
+    Args:
+        location: A rate: the median of the landscape (`center="median"`), or its
+            geometric mean `10 ** mean(log10 rate)` (`center="geometric"`).
+        deviation: Spread of log10(rate), in decades (its standard deviation);
+            ~0.2-0.25 for the bulk of readout and two-qubit errors on recent devices.
+        skew: Skewness of log10(rate); 0 is log-normal, ~0.2-1 for the bulk of
+            calibration data.
+        center: Which statistic `location` pins.
+        seed: RNG seed; a fresh one is drawn and recorded when omitted.
+        slope: Correlation length in unit cells; at least 3.
+
+    Raises:
+        ValueError: If `deviation` is not positive.
     """
 
     name: ClassVar[str] = "log skewed contour"

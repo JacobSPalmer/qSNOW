@@ -55,8 +55,7 @@ class LambdaFit(NamedTuple):
 
 
 def median_ler_frame(runs: ProfileRunSet) -> pd.DataFrame:
-    """
-    Per-distance median LER over every placement, with its sampling floor.
+    """Per-distance median LER over every placement, with its sampling floor.
 
     `floor` is one error in the most shots any placement received. `zero` marks a
     median placement that saw no errors, judged from the error counts so a run whose
@@ -94,13 +93,15 @@ def step_suppression(frame: pd.DataFrame) -> Dict[int, float]:
 
 
 def lambda_fit(frame: pd.DataFrame, confidence: float = 0.95) -> LambdaFit:
-    """
-    Λ from the least-squares line through ln(median LER) against distance.
+    """Λ from the least-squares line through ln(median LER) against distance.
 
     Medians at the sampling floor saw no errors, so they bound ε_d rather than measure
     it and are left out. The interval is Student's t at `confidence` on the slope, with
     n - 2 degrees of freedom; Λ falls as the slope rises, so `low` comes from the
     steeper end.
+
+    Raises:
+        ValueError: If fewer than three distances saw errors.
     """
     fit_on = frame[~frame["zero"]]
     if len(fit_on) < 3:
@@ -136,7 +137,10 @@ def try_lambda_fit(
 def series_frames(
     series: Mapping[SeriesKey, ProfileRunSet], reference: Optional[ProfileRunSet]
 ) -> Dict[Optional[SeriesKey], pd.DataFrame]:
-    """`median_ler_frame` of every run set, keyed as in `series`, with `reference` last under `None`."""
+    """`median_ler_frame` of every run set, keyed as in `series`.
+
+    `reference`, if given, comes last, under the key None.
+    """
     frames: Dict[Optional[SeriesKey], pd.DataFrame] = {
         key: median_ler_frame(runs) for key, runs in series.items()
     }
@@ -153,17 +157,21 @@ def scaling_summary(
     confidence: float = 0.95,
     save: Optional[PathLike] = None,
 ) -> pd.DataFrame:
-    """
-    One row per run set and distance: the numbers behind the `qsnow.visualize.scaling`
-    figures.
+    """Tabulate the numbers behind the `qsnow.visualize.scaling` figures.
 
-    Each row holds the LER spread over placements (`median` as plotted, quartiles, range,
-    mean and the count of zero-error placements), Λ for the step to d + 2, and the set's
-    fitted Λ with its `confidence` interval (repeated on every row of the set). `series`
-    is keyed `(style_key, color_key)`; `reference`, if given, comes last as
-    `reference_label`. `save` also writes the table there as CSV. A set with fewer than
-    three distances that saw errors gets NaN for its fitted Λ, and a step with a
-    no-error end NaN for its step Λ.
+    The table has one row per run set and distance, holding the LER spread over
+    placements (`median` as plotted, quartiles, range, mean and the count of zero-error
+    placements), Λ for the step to d + 2, and the set's fitted Λ with its `confidence`
+    interval (repeated on every row of the set). A set with fewer than three distances
+    that saw errors gets NaN for its fitted Λ, and a step with a no-error end NaN for
+    its step Λ.
+
+    Args:
+        series: The run sets, keyed `(style_key, color_key)`.
+        reference: A run set to list last, as `reference_label`.
+        reference_label: The `set` name of `reference`'s rows.
+        confidence: Confidence level of each fitted Λ's interval.
+        save: If given, the table is also written there as CSV.
     """
     rows = []
     for key, frame in series_frames(series, reference).items():

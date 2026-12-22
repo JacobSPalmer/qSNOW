@@ -18,10 +18,16 @@ def finish_figure(
 ) -> Optional[Figure]:
     """Save, show, and/or return `fig` - the one place the figure functions end.
 
-    `save` writes the figure (parent directories created) before anything is shown, at
-    the dpi the figure was made with. `show=True` then draws it and returns `None`:
-    returning the figure too would draw it a second time, since a notebook renders a
-    returned `Figure` on top of what `plt.show()` already drew.
+    Args:
+        fig: The finished figure.
+        save: Where to write the figure (parent directories created), at the dpi it was
+            made with, before anything is shown; `None` saves nothing.
+        show: Draw the figure with `plt.show()`.
+
+    Returns:
+        `fig`, or `None` when `show` is set: returning the figure too would draw it a
+        second time, since a notebook renders a returned `Figure` on top of what
+        `plt.show()` already drew.
     """
     import matplotlib.pyplot as plt
 

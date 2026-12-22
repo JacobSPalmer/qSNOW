@@ -1,5 +1,4 @@
-"""
-Flake format versioning and the migrations that upgrade old flakes on import.
+"""Flake format versioning and the migrations that upgrade old flakes on import.
 
 Every export is stamped with the format version it was written at and the qsnow
 release that wrote it:
@@ -107,8 +106,7 @@ def _extract_version(stamp: Dict[str, Any]) -> Version:
 
 
 def _read_version(data: Dict) -> Version:
-    """
-    The (major, minor, patch) version a persisted dict was written at.
+    """The (major, minor, patch) version a persisted dict was written at.
 
     Exports before v0.9.0 carry a single integer `format_version: N`, read as v0.N.0;
     the earliest exports carry no version at all and are v0.1.0.
@@ -188,8 +186,7 @@ def _migrate(data: Dict) -> Dict:
 
 @_migration((0, 2, 0))
 def _v0_1_to_v0_2(data: Dict) -> Dict:
-    """v2 records the lattice a chip/tile is laid out on; everything before it was
-    implicitly a checkerboard."""
+    """v2 records the lattice of each chip and tile; earlier ones are checkerboards."""
     if _is_chip_record(data) or _is_tile_record(data):
         data.setdefault("lattice", CHECKERBOARD.name)
     return data
@@ -197,12 +194,12 @@ def _v0_1_to_v0_2(data: Dict) -> Dict:
 
 @_migration((0, 3, 0))
 def _v0_2_to_v0_3(data: Dict) -> Dict:
-    """v3 records per-coupler error rates; before it, two-qubit noise was always the mean
-    of a gate's two endpoint qubits.
+    """v3 records per-coupler error rates, left empty here for the import to derive.
 
-    Left empty rather than derived here: the migration sees only the dict, and the import
-    derives couplers from the restored qubit noise when this map is empty - which
-    reproduces the pre-v3 rates exactly.
+    Before v3, two-qubit noise was always the mean of a gate's two endpoint qubits. The
+    migration sees only the dict, so it leaves the map empty; the import derives
+    couplers from the restored qubit noise when the map is empty, which reproduces the
+    pre-v3 rates exactly.
     """
     if _is_chip_record(data):
         data.setdefault("couplers", {})
@@ -211,10 +208,10 @@ def _v0_2_to_v0_3(data: Dict) -> Dict:
 
 @_migration((0, 4, 0))
 def _v0_3_to_v0_4(data: Dict) -> Dict:
-    """v4 moves the noise-model record and coupler derivation mode out of
-    `tag.metadata` into a typed `spec`, so code no longer branches on free-form
-    annotation. Pre-v4 chips wrote `noise_model` and `coupler_model` into metadata;
-    both are lifted out here and removed, so a migrated chip carries them once.
+    """v4 moves the noise model and coupler mode out of `tag.metadata` into `spec`.
+
+    Pre-v4 chips wrote `noise_model` and `coupler_model` into metadata; both are lifted
+    out here and removed, so a migrated chip carries them once.
     """
     if _is_chip_record(data):
         metadata = data.get("tag", {}).get("metadata", {})
@@ -232,8 +229,11 @@ def _v0_3_to_v0_4(data: Dict) -> Dict:
 
 @_migration((0, 5, 0))
 def _v0_4_to_v0_5(data: Dict) -> Dict:
-    """v5 adds `spec.coupler_model`, the coupler generator record. A v4 chip never had
-    one, so the field is absent, which `ChipSpec` reads as "derived from endpoints"."""
+    """v5 adds `spec.coupler_model`, the coupler generator record.
+
+    A v4 chip never had one, so the field is set to None, which `ChipSpec` reads as
+    "derived from endpoints".
+    """
     if _is_chip_record(data):
         data.setdefault("spec", {}).setdefault("coupler_model", None)
     return data
@@ -241,10 +241,12 @@ def _v0_4_to_v0_5(data: Dict) -> Dict:
 
 @_migration((0, 6, 0))
 def _v0_5_to_v0_6(data: Dict) -> Dict:
-    """v6 records noise as `NoiseDistribution` objects. Two v5 records need renaming
-    to match their classes: the coupler record "correlated contour" is `SkewContour`
-    applied with a correlation, which now lives in `spec.coupler_correlation`; and
-    "uniform random" spelled its bounds `range`, now `bounds`."""
+    """v6 records noise as `NoiseDistribution` objects, renaming two v5 records.
+
+    The coupler record "correlated contour" is `SkewContour` applied with a
+    correlation, which v6 keeps in `spec.coupler_correlation`; and "uniform random"
+    spelled its bounds `range`, which v6 calls `bounds`.
+    """
     if _is_chip_record(data):
         spec = data.setdefault("spec", {})
         spec.setdefault("coupler_correlation", None)
@@ -264,9 +266,9 @@ def _v0_5_to_v0_6(data: Dict) -> Dict:
 
 @_migration((0, 7, 0))
 def _v0_6_to_v0_7(data: Dict) -> Dict:
-    """v7 renames the "derived contour" record to "normal contour", matching the
-    `NormalContour` class and its `normal-contour` CLI flag.
+    """v7 renames the "derived contour" record to "normal contour".
 
+    The new name matches the `NormalContour` class and its `normal-contour` CLI flag.
     "Derived" already means "follows its endpoints" for couplers, so the old name read
     as a coupler mode rather than as the normal-marginal member of the contour family
     (`NormalContour`/`SkewContour`/`LogSkewContour`). Both the site and the coupler

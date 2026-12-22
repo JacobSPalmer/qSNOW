@@ -1,3 +1,5 @@
+"""Quilted chips, stitched together from smaller chip modules, and module orderings."""
+
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -63,11 +65,8 @@ class _StitchedCoupler(Coupler):
 
 
 class QuiltedChip(Chip):
-    """
-    A chip stitched together from smaller chips ("modules"), used like any `Chip`.
+    """A chip stitched together from smaller chips ("modules"), used like any `Chip`.
 
-    `module_map` maps each module's offset to the module. Offsets are coordinates, the
-    same units as tile locations, and like a tile origin each must be a lattice site.
     Modules are expected to abut so that neighbouring modules link directly through
     couplers. Each module keeps its own frame and can still be edited on its own: the
     quilt only holds views of the module qubits and couplers in its frame, and every
@@ -77,6 +76,19 @@ class QuiltedChip(Chip):
     Recipes run on the quilt itself (`generate_noise`, ...) write through to the module
     rates but are recorded on the quilt's `spec` alone. After editing a module's noise
     directly, `derive_seam_noise` brings the seams back in line with their endpoints.
+
+    Args:
+        modules: Each module keyed by its offset. Offsets are coordinates, the same
+            units as tile locations, and like a tile origin each must be a lattice
+            site. The modules are stitched in place, not copied.
+        tag: The quilt's annotation.
+        spec: The record of how the quilt's noise was produced; a fresh `ChipSpec` by
+            default.
+
+    Raises:
+        ValueError: If `modules` is empty, mixes lattices, repeats a chip, holds a chip
+            already in a quilt or carrying tiles, or has offsets that are negative,
+            off the lattice, or overlapping.
     """
 
     def __init__(
@@ -184,7 +196,11 @@ class QuiltedChip(Chip):
     # ------------------------------------------------------------------
 
     def locate(self, coord: Coord) -> Tuple[Chip, Coord]:
-        """The module owning `coord`, and `coord` in that module's frame."""
+        """The module owning `coord`, and `coord` in that module's frame.
+
+        Raises:
+            KeyError: If no module owns `coord`.
+        """
         try:
             return self._owners[(coord[0], coord[1])]
         except KeyError:
@@ -213,11 +229,16 @@ class QuiltedChip(Chip):
 
     @property
     def seam_map(self) -> Dict[CouplerKey, NoiseProfile]:
-        """Returns a map of seam endpoint pairs to the seam coupler's noise profile."""
+        """Each seam coupler's noise profile, keyed by endpoint pair."""
         return {ends: c.noise for ends, c in self._seams.items()}
 
     def seam(self, a: Coord, b: Coord) -> Coupler:
-        """Return the coupler joining `a` and `b`, raising KeyError if they are unlinked."""
+        """Return the seam coupler joining `a` and `b`.
+
+        Raises:
+            KeyError: If no seam joins `a` and `b`, including when a coupler inside one
+                module does.
+        """
         key = coupler_key(a, b)
         try:
             return self._seams[key]
@@ -233,9 +254,9 @@ class QuiltedChip(Chip):
             ) from None
 
     def noise_stats(self) -> Dict[str, Dict[str, float]]:
-        """
-        `Chip.noise_stats`, plus the seams on their own and the couplers inside modules
-        (`module_coupler`), which together make up `coupler`.
+        """`Chip.noise_stats`, plus `seam` and `module_coupler` statistics.
+
+        The seams and the couplers inside modules together make up `coupler`.
         """
         stats = super().noise_stats()
         stats["seam"] = _rate_stats(self.seam_map.values())
@@ -252,9 +273,11 @@ class QuiltedChip(Chip):
     def generate_seam_noise(
         self, dist: NoiseDistribution, *, correlation: Optional[float] = None
     ) -> None:
-        """
-        Give the seam couplers the rates `dist` produces for them, leaving every other
-        coupler as it is. `correlation` is as in `generate_coupler_noise`.
+        """Give the seam couplers the rates `dist` produces; other couplers keep theirs.
+
+        Args:
+            dist: The coupler landscape, read at the seams only.
+            correlation: As in `generate_coupler_noise`.
         """
         rates = dist.couplers(self, correlation=correlation)
         self._write_coupler_rates({k: n for k, n in rates.items() if k in self._seams})
@@ -295,10 +318,10 @@ class QuiltedChip(Chip):
     # ------------------------------------------------------------------
 
     def copy(self, copy_tiles: bool = False) -> QuiltedChip:
-        """
-        Returns a deepcopy of the quilt: every module, the seam rates, tag and spec.
+        """Return a deep copy of the quilt: every module, the seam rates, tag and spec.
 
-        Optionally, the tiles placed on the quilt can be deep copied as well.
+        Args:
+            copy_tiles: Place a copy of each of the quilt's tiles on the new quilt too.
         """
         new_quilt = type(self)(
             {offset: p.copy() for offset, p in self._modules.items()},

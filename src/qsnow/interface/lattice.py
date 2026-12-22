@@ -1,3 +1,5 @@
+"""`Lattice`: which coordinates hold a qubit, and which site pairs are coupled."""
+
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
@@ -18,8 +20,7 @@ __all__ = [
 
 @dataclass(frozen=True)
 class Lattice:
-    """
-    Which integer coordinates hold a qubit, and how coordinates relate to unit cells.
+    """Which integer coordinates hold a qubit, and how coordinates relate to unit cells.
 
     A lattice is defined entirely by its `pitch` - the number of coordinate units per
     unit cell - because one predicate covers every case we care about:
@@ -80,8 +81,7 @@ class Lattice:
 
     @property
     def neighbor_offsets(self) -> Tuple[Tuple[int, int], ...]:
-        """
-        The minimal integer steps between two sites - one coupler per step.
+        """The minimal integer steps between two sites - one coupler per step.
 
         Among the steps that preserve the site rule, the nearest by Euclidean distance
         are the physically coupled pairs: `(+-1, 0), (0, +-1)` on a dense lattice, and the
@@ -107,8 +107,7 @@ class Lattice:
             yield (coord[0] + dx, coord[1] + dy)
 
     def edges(self, length: int, height: int) -> Iterator[Tuple[Coord, Coord]]:
-        """
-        Every coupled site pair inside a `length x height` coordinate extent, once each.
+        """Each coupled site pair inside a `length x height` coordinate extent, once.
 
         Only the lexicographically-positive half of `neighbor_offsets` is walked, so the
         edge `{a, b}` is emitted from `a` alone and never again from `b`.
@@ -147,14 +146,20 @@ class Lattice:
 
     @classmethod
     def infer(cls, coords: Iterable[Coord]) -> Lattice:
-        """
-        Guess the lattice a set of circuit coordinates lives on.
+        """Guess the lattice a set of circuit coordinates lives on.
 
         Opt-in only (`lattice="auto"`), never a default: the evidence for "checkerboard"
         is the *absence* of parity-violating coordinates, which a small or degenerate
-        circuit provides by accident. Raises rather than guessing when the coordinates
-        cannot discriminate, so the failure is a loud one at construction rather than a
-        confusing placement rejection later.
+        circuit provides by accident.
+
+        Returns:
+            `CHECKERBOARD` if every coordinate is one of its sites, otherwise `SQUARE`.
+
+        Raises:
+            ValueError: If the coordinates cannot discriminate between lattices: they
+                are non-integer, fewer than four distinct, or on a single row or
+                column. Raising rather than guessing makes the failure a loud one at
+                construction rather than a confusing placement rejection later.
         """
         sites: List[Coord] = [(c[0], c[1]) for c in coords]
         if any(float(x) != int(x) or float(y) != int(y) for x, y in sites):
@@ -192,7 +197,11 @@ def register_lattice(lattice: Lattice) -> None:
 
 
 def lattice_by_name(name: str) -> Lattice:
-    """Look up a registered lattice, raising a directed error if it is unknown."""
+    """Look up a registered lattice by name.
+
+    Raises:
+        KeyError: If no lattice is registered under `name`.
+    """
     try:
         return _LATTICES[name]
     except KeyError:
@@ -203,4 +212,5 @@ def lattice_by_name(name: str) -> Lattice:
 
 
 def known_lattices() -> List[str]:
+    """Names of every registered lattice, sorted."""
     return sorted(_LATTICES)

@@ -1,5 +1,7 @@
-"""The `qsnow` command: `qsnow profile ...` runs a profiling sweep from flags or an
-`@config.txt` file."""
+"""The `qsnow` command: `qsnow profile` runs a profiling sweep.
+
+Its arguments come from flags or from an `@config.txt` file.
+"""
 
 import argparse
 import logging
@@ -96,6 +98,9 @@ def run_and_serialize_profiling_experiment(
 
     A chip loaded with `--chip` passes `keep_noise`: its site and coupler rates are used
     as saved, and the noise flags are ignored.
+
+    Raises:
+        ValueError: If a coupler model other than `derived` has no `coupler_location`.
     """
     if not keep_noise:
         logger.info(f"Creating chip with {noise_model} noise model using {seed}")
@@ -145,9 +150,10 @@ def save_configuration(
     chip's distribution resolved, so the rerun draws the same chip.
 
     Args:
-        args: The parsed command-line arguments, by flag name.
+        args: The parsed command-line arguments, by flag name. Its `name` entry is the
+            file's stem; `name` and `command` are popped from it.
         chip: The chip the sweep ran on.
-        name: The file's stem.
+        name: Not read; the stem comes from `args`.
         directory: Where to write the file; defaults to the data root.
 
     Returns:
@@ -187,6 +193,12 @@ def save_configuration(
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
+    """Run the `qsnow` command line.
+
+    Args:
+        argv: The arguments to parse. Defaults to `sys.argv[1:]`.
+    """
+
     def int_or_none(value):
         if value == "None":
             return None

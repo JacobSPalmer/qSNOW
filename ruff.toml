@@ -5,7 +5,8 @@ line-length = 88
 # Select safe, non-destructive rules
 # E/W = Pycodestyle errors/warnings, F = Pyflakes (bugs/dead code), I = Isort (imports)
 # UP = Pyupgrade (safe syntax upgrades), RUF = Ruff internal rules
-select = ["E", "W", "F", "I", "UP", "RUF"]
+# D = Pydocstyle, held to the Google convention below
+select = ["E", "W", "F", "I", "UP", "RUF", "D"]
 
 # Explicitly block rules that modify logic, alter API signatures, or introduce opinionated rewrites
 ignore = [
@@ -20,6 +21,8 @@ ignore = [
     "RUF001",  # Greek letters and math symbols in strings, docstrings and comments
     "RUF002",
     "RUF003",
+    "D105",    # magic methods (__repr__, __eq__, ...) say what Python already defines
+    "D107",    # constructor arguments are documented in the class docstring
 ]
 
 # Enable safe, automated fixes
@@ -28,9 +31,12 @@ unfixable = []
 
 [lint.per-file-ignores]
 # Prevent linting tools from breaking test assertions or mock setups
-"tests/**/*" = ["F841"]
+"tests/**/*" = ["F841", "D"]
 # Package __init__ files re-export their modules' public names
 "**/__init__.py" = ["F401", "F403"]
+
+[lint.pydocstyle]
+convention = "google"
 
 [format]
 # Enforce predictable standard formatting (matches Black specifications)

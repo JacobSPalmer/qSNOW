@@ -61,9 +61,12 @@ def _rates_for(chip: Chip, panel: Panel) -> np.ndarray:
 
 
 def _panel_title(chip: Chip, panel: Panel, n: int) -> str:
-    """`sites (n=…)`, or `couplers (n=…, derived: <mode>)` while the couplers still
-    equal the endpoint combination they were derived from - otherwise the panel would
-    present the site data back as if it were a second measurement."""
+    """The panel heading: `sites (n=…)`, or `couplers (n=…[, derived: <mode>])`.
+
+    The `derived` note shows while the couplers still equal the endpoint combination
+    they were derived from; otherwise the panel would present the site data back as if
+    it were a second measurement.
+    """
     title = f"{panel} (n={n}"
     if panel == "couplers" and not chip.has_independent_couplers:
         title += f", derived: {chip.spec.coupler_mode}"
@@ -99,8 +102,11 @@ def _draw_histogram(ax: Axes, values: np.ndarray, edges, color: str) -> None:
 
 
 def _sample_skew(values: np.ndarray) -> float:
-    """Pearson III sample skew (`G1`, the `bias=False` estimator); `nan` when the values
-    are all equal (a uniform landscape), where scipy would warn and return `nan` anyway."""
+    """Pearson III sample skew (`G1`, the `bias=False` estimator).
+
+    `nan` for fewer than three values or when they are all equal (a uniform landscape),
+    where scipy would warn and return `nan` anyway.
+    """
     from scipy.stats import skew
 
     if values.size < 3 or np.ptp(values) == 0:
@@ -194,30 +200,40 @@ def per_histogram(
 ) -> Optional[Figure]:
     """Histogram(s) of a chip's physical error rates, per site and/or per coupler.
 
-    `which` picks the panels: `"sites"`, `"couplers"`, or `"both"` side by side. With
-    `sharex` (default) the panels share one x-axis so the two marginals compare
-    directly; pass `sharex=False` when the coupler rates sit on a very different scale
-    and each panel should fill its own range. `stats` picks what the box at the top
-    right of each panel reports, following the calibration histogram tool's modes:
-    `"log"` (default) prints the mean and median of the rates with the sd and skew of
-    `log10(rate)` on a log axis, and the raw mean/median/sd/skew on a linear one;
-    `"raw"` prints the raw moments on either axis; `None` draws no box. On a generated
-    chip the `"log"` line reads back the `LogSkewContour` arguments. `limits` is an `(low, high)` x-range applied to every panel. `logx` puts the x-axis
-    on a log scale and bins the rates geometrically, which suits the right-skewed,
-    order-of-magnitude spreads of measured devices.
-
     A coupler panel is labelled `derived: <mode>` while the coupler rates are still the
     endpoint combination `derive_coupler_noise` produced, since they then carry no
     information the site panel does not.
 
-    `figsize` sets the overall figure size in inches, `(width, height)`, in place of the
-    computed default. `title` draws the chip caption over the panels; pass
-    `title=False` for a figure going into a paper, where the caption is set in the
-    surrounding text. `add_title` appends a note to it, and is the whole title when
-    `title=False`.
+    Args:
+        chip: The chip whose rates are drawn.
+        which: The panels: `"sites"`, `"couplers"`, or `"both"` side by side.
+        stats: What the box at the top right of each panel reports, following the
+            calibration histogram tool's modes. `"log"` prints the mean and median of
+            the rates with the sd and skew of `log10(rate)` on a log axis, and the raw
+            mean/median/sd/skew on a linear one; on a generated chip it reads back the
+            `LogSkewContour` arguments. `"raw"` prints the raw moments on either axis;
+            `None` draws no box.
+        limits: `(low, high)` x-axis range applied to every panel; `None` leaves that
+            end on auto.
+        sharex: Give the panels one x-axis so the two marginals compare directly; pass
+            `False` when the coupler rates sit on a very different scale and each
+            panel should fill its own range.
+        logx: Put the x-axis on a log scale and bin the rates geometrically, which
+            suits the right-skewed, order-of-magnitude spreads of measured devices.
+        figsize: Overall `(width, height)` in inches, in place of the computed default.
+        title: Draw the chip caption as the figure title; pass `False` for a figure
+            whose caption is set in the surrounding text.
+        add_title: A note appended to the caption; the whole title when `title=False`.
+        bins: Bins per histogram.
+        dpi: The figure's dpi, which a saved file keeps.
+        show: Show the figure; pass `False` to get the `Figure` back instead.
 
-    Shows the figure. Pass `show=False` to get the `Figure` back instead, to `savefig`
-    it or tweak it further.
+    Returns:
+        The figure when `show=False`, else `None`.
+
+    Raises:
+        ValueError: If `which` or `stats` is not one of its modes, or `logx` meets a
+            rate that is not strictly positive.
     """
     import matplotlib.pyplot as plt
 

@@ -11,7 +11,7 @@ __all__ = ["si1000", "si1000_site_scaled"]
 
 
 def _si1000(single_qubit: float) -> Ruleset:
-    """Return the SI1000 ruleset with every single-qubit channel scaled by `single_qubit`.
+    """Return SI1000 with every single-qubit channel scaled by `single_qubit`.
 
     SI1000 prices a circuit in units of one rate p: two-qubit gates at p, single-qubit
     Cliffords and idling at p/10, initialisation and resonator idling at 2p, and
@@ -99,10 +99,11 @@ def _si1000(single_qubit: float) -> Ruleset:
 
 
 def si1000() -> Ruleset:
-    """
-    SI1000 (Gidney, Newman, Fowler & Broughton, "A Fault-Tolerant Honeycomb Memory",
-    Quantum 5, 605, 2021): `SCTile`'s default. The rate p is the two-qubit gate rate, so
-    single-qubit operations cost fractions of it.
+    """Return the SI1000 ruleset, `SCTile`'s default.
+
+    From Gidney, Newman, Fowler & Broughton, "A Fault-Tolerant Honeycomb Memory",
+    Quantum 5, 605 (2021). The rate p is the two-qubit gate rate, so single-qubit
+    operations cost fractions of it.
     """
     return _si1000(single_qubit=1.0)
 

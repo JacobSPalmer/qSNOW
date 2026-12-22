@@ -43,14 +43,13 @@ _DESC_MARGIN_PX = 22
 
 
 def _style_desc_annotation(desc: str) -> Dict[str, object]:
-    """Caption for the active style, pinned just above the plot's top axis
-    line/tick labels, inside the reserved `_DESC_MARGIN_PX` band.
+    """Caption for the active style, pinned just above the plot's top axis labels.
 
-    Annotation `yref="paper"` is relative to the *plotting area only* (unlike
-    `layout.title.yref="container"`, which spans the whole figure) - it tops
-    out at exactly 1.0 at the axis line, so a plain pixel `yshift` off that
-    edge (matching the `pad` used for the dropdown/title below) is all that's
-    needed; no margin/figure-height fraction math required.
+    It sits inside the reserved `_DESC_MARGIN_PX` band. Annotation `yref="paper"` is
+    relative to the *plotting area only* (unlike `layout.title.yref="container"`, which
+    spans the whole figure) - it tops out at exactly 1.0 at the axis line, so a plain
+    pixel `yshift` off that edge (matching the `pad` used for the dropdown/title) is all
+    that's needed; no margin/figure-height fraction math required.
     """
     return dict(
         x=0.0,
@@ -146,22 +145,30 @@ def visualize_interactive(
     subtitle: Optional[str] = None,
     show: bool = False,
 ) -> Figure:
-    """
-    Build one figure with a dropdown that switches between named styles.
+    """Build one figure with a dropdown that switches between named styles.
 
-    `styles` maps dropdown labels to `VisualizationStyle`s (insertion order =
-    dropdown order); `None` uses `default_interactive_styles(chip)`. `active`
-    selects the initially shown style by name (default: the first). `title`
-    defaults to `chip.tag.name` or "Chip LxH"; `subtitle` defaults to a
-    one-line chip summary (qubits/tiles/noise model) shown beneath it. Pass
-    `""` for either to suppress it.
+    Switching is pure plotly (`updatemenus`), so the figure stays interactive in
+    notebooks and through `fig.write_html()` — no Python callbacks needed.
 
-    Switching is pure plotly (`updatemenus`), so the figure stays interactive
-    in notebooks and through `fig.write_html()` — no Python callbacks needed.
+    The figure owns `layout.shapes`/`layout.annotations`: each dropdown click replaces
+    both wholesale, so anything added to them outside `styles` is wiped on the first
+    switch.
 
-    The figure owns `layout.shapes`/`layout.annotations`: each dropdown click
-    replaces both wholesale, so anything added to them outside `styles` is
-    wiped on the first switch.
+    Args:
+        chip: The chip to draw.
+        styles: Dropdown labels mapped to their styles, in dropdown order; `None` uses
+            `default_interactive_styles(chip)`.
+        active: Name of the style shown first; `None` shows the first.
+        logical_color_gradient: Give each placed tile its own outline color, as in
+            `visualize`.
+        title: The figure title; `None` uses `chip.tag.name`, or "Chip LxH" for an
+            unnamed chip, and `""` suppresses it.
+        subtitle: The line beneath the title, shown only with a title; `None` uses a
+            one-line chip summary (qubits/tiles/noise model), and `""` suppresses it.
+        show: Also display the figure.
+
+    Raises:
+        ValueError: If `styles` is empty, or `active` names none of them.
     """
     from plotly.graph_objs._figure import Figure
     from plotly.graph_objs._scatter import Scatter

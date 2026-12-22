@@ -1,5 +1,8 @@
-"""Standalone HTML pages for chips and profiling experiments: one interactive figure
-under a header of the object's title, description and key facts."""
+"""Standalone HTML pages for chips and profiling experiments.
+
+Each page holds one interactive figure under a header of the object's title,
+description and key facts.
+"""
 
 from __future__ import annotations
 
@@ -132,8 +135,10 @@ def _write_page(
     stats: str,
     include_plotlyjs: Union[bool, str],
 ) -> Path:
-    """Write the export page for `fig` to `path` under a header of `title`, `desc` and
-    the `stats` boxes, and return `path`."""
+    """Write the export page for `fig` to `path` and return `path`.
+
+    The figure sits under a header of `title`, `desc` and the `stats` boxes.
+    """
     figure_div = fig.to_html(
         full_html=False,
         include_plotlyjs=include_plotlyjs,
@@ -215,12 +220,27 @@ def export_html(
     include_plotlyjs: Union[bool, str] = True,
     **kwargs,
 ) -> Path:
-    """
-    Write a standalone interactive HTML page for qSNOW object and return its path.
+    """Write a standalone interactive HTML page for a qSNOW object and return its path.
 
-    The layout and details are qSNOW object-specific and thus the object must be supported by this method, else this raises a `NotImplementedError`.
-    """
+    Dispatches on the object's type to `export_chip` or `export_profiling`; the page
+    layout is specific to each type.
 
+    Args:
+        obj: The `Chip` or `ProfilingExp` to export.
+        path: Where to write the page. Defaults to a fresh timestamped file under the
+            data directory's `html/` folder.
+        styles: The figure's dropdown views, keyed by label. Defaults to the object's
+            own views.
+        title: The page heading. Defaults to the object's tag name.
+        label: Names the default file in place of the chip's size.
+        include_plotlyjs: How the page carries plotly.js, as plotly's
+            `Figure.to_html` takes it: `True` embeds it, `"cdn"` links it.
+        **kwargs: Passed on to the exporter; a `ProfilingExp` needs `results`.
+
+    Raises:
+        AttributeError: If `obj` is a `ProfilingExp` and no `results` are given.
+        NotImplementedError: If `obj` is neither a `Chip` nor a `ProfilingExp`.
+    """
     # deferred import: qsnow.helpers.serialize imports the experiment stack,
     # which imports this package (same pattern as Experiment.save)
     from qsnow.experiments import ProfilingExp
@@ -270,11 +290,25 @@ def export_profiling(
     include_plotlyjs: Union[bool, str] = True,
     **kwargs,
 ) -> Path:
-    """
-    Write a standalone interactive HTML page for `ProfilingExp` results and return its path.
+    """Write a standalone interactive HTML page for `ProfilingExp` results.
 
-    `results` is either a persisted `ExperimentResults` record or the dict
-    `ProfilingExp.run()` returns (`exp.results`).
+    Args:
+        exp: The experiment whose chip and setup head the page.
+        results: A persisted `ExperimentResults` record, or the dict
+            `ProfilingExp.run()` returns (`exp.results`).
+        path: Where to write the page. Defaults to a fresh timestamped file under the
+            data directory's `html/` folder.
+        styles: The figure's dropdown views, keyed by label. Defaults to the
+            experiment's chip views plus its LER and placement views.
+        title: The page heading. Defaults to the experiment's tag name, else
+            "Profiling Experiment".
+        label: Names the default file in place of the chip's size.
+        include_plotlyjs: How the page carries plotly.js, as plotly's
+            `Figure.to_html` takes it: `True` embeds it, `"cdn"` links it.
+        **kwargs: Accepted for `export_html` and ignored.
+
+    Returns:
+        The path the page was written to.
     """
     if title is None:
         title = exp.tag.name or "Profiling Experiment"
@@ -312,8 +346,18 @@ def export_chip(
     label: Optional[str] = None,
     include_plotlyjs: Union[bool, str] = True,
 ) -> Path:
-    """
-    Write a standalone interactive HTML page for `Chip` and return its path.
+    """Write a standalone interactive HTML page for `Chip` and return its path.
+
+    Args:
+        chip: The chip to draw.
+        path: Where to write the page. Defaults to a fresh timestamped file under the
+            data directory's `html/` folder.
+        styles: The figure's dropdown views, keyed by label. Defaults to
+            `default_interactive_styles(chip)`.
+        title: The page heading. Defaults to the chip's tag name, else "Chip".
+        label: Names the default file in place of the chip's size.
+        include_plotlyjs: How the page carries plotly.js, as plotly's
+            `Figure.to_html` takes it: `True` embeds it, `"cdn"` links it.
     """
     if title is None:
         title = chip.tag.name or "Chip"

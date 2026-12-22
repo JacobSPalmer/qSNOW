@@ -1,3 +1,5 @@
+"""The `Experiment` base class and the `ExperimentResults` record of a run."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -19,26 +21,28 @@ __all__ = [
 
 
 class Experiment:
-    """
-    Base class for all experiments.
+    """Base class for all experiments.
 
     Stores the configuration object and general properties shared by every
     experiment; subclass-specific state lives on the subclass itself.
 
-    Shared properties:
-      - `tag`: generic annotation (name/desc/metadata); `desc` is the freeform
-        text description for recording what the experiment is and any context
-        or details not tracked elsewhere.
-      - `config`: general configuration values (including run parameters).
-      - `results`: output of the latest `run()`.
-      - `source`: path this experiment was last saved to / loaded from.
-      - `results_refs`: every results file this experiment generated, each named
-        relative to the setup file's own directory (see `serialize.flake_ref`), so
-        the setup and its results stay linked when the data folder moves as a unit.
-
     Workflow: implement `run()` in the subclass, then use the inherited
     `save()` / `save_results()` to persist the setup and each run's results as
-    separate artifacts (see qsnow.helpers.serialize).
+    separate artifacts (see `qsnow.helpers.serialize`).
+
+    Args:
+        desc: Freeform text recording what the experiment is and any context or
+            details not tracked elsewhere; stored on `tag`.
+        **config: Initial configuration values.
+
+    Attributes:
+        tag: Generic annotation (name, desc, metadata).
+        config: General configuration values, including run parameters.
+        results: Output of the latest `run()`.
+        source: Path this experiment was last saved to or loaded from.
+        results_refs: Every results file this experiment generated, each named
+            relative to the setup file's own directory (see `serialize.flake_ref`), so
+            the setup and its results stay linked when the data folder moves as a unit.
     """
 
     def __init__(self, desc: str = "", **config):
@@ -60,18 +64,25 @@ class Experiment:
     def progress(
         self, phases: Optional[int] = None, title: Optional[str] = None, **kwargs
     ) -> PhasedProgress:
-        """
-        Create the shared phased progress display for this experiment's `run()`.
+        """Create the shared phased progress display for this experiment's `run()`.
 
-        `phases` is the number of sequential phases, used to label each bar
-        `[i/phases]`. Subclasses open each phase via `PhasedProgress.phase()` /
-        `PhasedProgress.track()`::
+        Subclasses open each phase via `PhasedProgress.phase()` /
+        `PhasedProgress.track()`:
 
-            with self.progress(phases=2) as prog:
-                for item in prog.track(items, "Generating circuits"):
-                    ...
-                with prog.phase("Sampling circuits", total=shots) as ph:
-                    ...  # ph.advance(n) from a callback
+        ```python
+        with self.progress(phases=2) as prog:
+            for item in prog.track(items, "Generating circuits"):
+                ...
+            with prog.phase("Sampling circuits", total=shots) as ph:
+                ...  # ph.advance(n) from a callback
+        ```
+
+        Args:
+            phases: The number of sequential phases, used to label each bar
+                `[i/phases]`.
+            title: The display's title, shown after `Exp: `. Defaults to the class
+                name, or a title the subclass derives from its setup.
+            **kwargs: Forwarded to `PhasedProgress`.
         """
         title = title or self._default_progress_title()
         return PhasedProgress(f"Exp: {title}", phases=phases, **kwargs)
@@ -89,12 +100,12 @@ class Experiment:
     def _results_record(
         self, results: Optional[ResultsLike] = None
     ) -> ExperimentResults:
-        """
-        `results` as an `ExperimentResults` record, whichever form it arrived in: a
-        record already (returned as is), the bare dict `run()` returns, or (None)
-        this experiment's own latest results. A dict is paired with this
-        experiment's `config` as its run config, which is what a `save_results()`
-        of it would have written.
+        """Return `results` as an `ExperimentResults` record, whatever its form.
+
+        `results` may be a record already (returned as is), the bare dict `run()`
+        returns, or None for this experiment's own latest results. A dict is paired
+        with this experiment's `config` as its run config, which is what a
+        `save_results()` of it would have written.
 
         Every display surface reads results through here so that `exp.show()`,
         `exp.show(exp.results)` and `exp.show(import_flake(results_path))` all mean
@@ -116,9 +127,16 @@ class Experiment:
         label: Optional[str] = None,
         desc: Optional[str] = None,
     ) -> Path:
-        """
-        Export this experiment's setup as a flake (see `serialize.export_flake`).
-        `desc` updates the experiment's freeform description before saving.
+        """Export this experiment's setup as a flake (see `serialize.export_flake`).
+
+        Args:
+            path: Where to write the flake. Defaults to an auto-named file under the
+                data root.
+            label: Replaces the object-derived descriptor in the auto-generated name.
+            desc: Replaces the experiment's freeform description before saving.
+
+        Returns:
+            The written path, also recorded as `source`.
         """
         # deferred import: qsnow.helpers.serialize imports this module
         from qsnow.helpers import serialize
@@ -131,10 +149,18 @@ class Experiment:
     def save_results(
         self, path: Optional[Union[str, Path]] = None, *, label: Optional[str] = None
     ) -> Path:
-        """
-        Export `self.results` as a separate results file referencing this
-        experiment, and record the back-link in `results_refs`. If the setup
-        has been saved, its file is re-exported so the on-disk refs stay current.
+        """Export `self.results` as a results flake that references this experiment.
+
+        The back-link is recorded in `results_refs`. If the setup has been saved, its
+        file is re-exported so the on-disk refs stay current.
+
+        Args:
+            path: Where to write the flake. Defaults to an auto-named file under the
+                data root.
+            label: Replaces the object-derived descriptor in the auto-generated name.
+
+        Returns:
+            The written path.
         """
         # deferred import: qsnow.helpers.serialize imports this module
         from qsnow.helpers import serialize
@@ -146,8 +172,10 @@ class Experiment:
         return results_path
 
     def summary(self) -> Dict[str, object]:
-        """Compact facts describing the experiment, for display surfaces
-        (visualization headers, HTML exports, reprs)."""
+        """Return compact facts describing the experiment, for display surfaces.
+
+        The facts feed visualization headers, HTML exports and reprs.
+        """
         return {}
 
     def show(
@@ -166,6 +194,9 @@ class Experiment:
                 returns. Defaults to the experiment's own latest results.
             extra_styles: Views (name -> `VisualizationStyle`) added to those the
                 subclass bundles by default.
+
+        Raises:
+            NotImplementedError: If the subclass has no visualization.
         """
         raise NotImplementedError(f"{type(self).__name__} does not implement show().")
 
@@ -199,8 +230,13 @@ def _ordered_results(results: Dict) -> Dict:
 class ExperimentResults:
     """A persisted experiment run: its results and the experiment that produced them.
 
-    `results` is held in canonical order (see `_ordered_results`) however the record
-    was built.
+    Attributes:
+        experiment_ref: The setup flake that produced the run, named as `flake_ref`
+            names it, or None if the setup was never saved.
+        run_config: The experiment's `config` for the run.
+        results: The run's results, held in canonical order (see `_ordered_results`)
+            however the record was built.
+        desc: The experiment's freeform description.
     """
 
     experiment_ref: Optional[str]

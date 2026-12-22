@@ -91,6 +91,7 @@ def using_data_dir(directory: Optional[PathLike]) -> Iterator[None]:
 
 
 def get_timestamp(format: str = _TIMESTAMP_FORMAT) -> str:
+    """The current local time, by default in the format auto-named exports carry."""
     return datetime.now().strftime(format)
 
 

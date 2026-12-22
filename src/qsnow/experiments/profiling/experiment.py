@@ -1,3 +1,5 @@
+"""`ProfilingExp`: a tile's logical error rate at every placement on a chip."""
+
 from __future__ import annotations
 
 import logging
@@ -32,6 +34,19 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class ProfilingExp(Experiment):
+    """Sample a tile's logical error rate at every candidate placement on a chip.
+
+    The chip and tile are copied on construction, because `run()` places and moves the
+    tile; the caller's objects are left untouched.
+
+    Args:
+        chip: The chip to profile.
+        tile: The tile swept across the chip.
+        profile: The placements (tile origins) to sample. Defaults to every
+            `chip.candidate_placements(tile)`.
+        results: Results of an earlier run, as `run()` returns them.
+    """
+
     chip: Chip
     tile: LogicalTile
     profile: List[Coord] = field(default_factory=list)
@@ -56,7 +71,7 @@ class ProfilingExp(Experiment):
     # ------------------------------------------------------------------
 
     def _circuit_for_profile_loc(self, loc: Coord) -> Circuit:
-        """The tile's noise-injected circuit at `loc`, moving or placing the tile there."""
+        """The tile's noise-injected circuit at `loc`, moving or placing it there."""
         if self.tile.initialized() and self.tile.chip is self.chip:
             self.tile.shift_to(loc)
         elif not self.chip.add_tile(self.tile, loc):
@@ -70,7 +85,7 @@ class ProfilingExp(Experiment):
         return self.tile.circuit
 
     def _release_tile(self) -> None:
-        """Take the sweep tile back off the chip, so a run leaves the setup as it found it."""
+        """Take the sweep tile off the chip so a run leaves the setup as it found it."""
         # membership, not `initialized()`: this runs from a `finally`, and a placement
         # that failed midway must not turn into a second error that hides the first
         if any(placed is self.tile for placed in self.chip.tiles):
@@ -88,10 +103,31 @@ class ProfilingExp(Experiment):
     ):
         """Sample the logical error rate of every candidate placement.
 
-        `min_errors` is the error floor: a placement that records fewer than this
-        many errors within `shots` is resampled until it clears the floor, so no
-        placement is reported at exactly 0% LER just because it was undersampled.
-        Pass `min_errors=0` to skip that pass.
+        The run parameters and each phase's runtime are recorded in `config`.
+
+        Args:
+            shots: Shots per placement in the main pass.
+            max_errors: Errors at which a placement's main pass stops early; None for
+                no limit.
+            min_errors: The error floor: a placement that records fewer than this
+                many errors within `shots` is resampled until it clears the floor, so
+                no placement is reported at exactly 0% LER just because it was
+                undersampled. 0 skips that pass.
+            max_topup_shots: Shot ceiling of the resampling pass. Defaults to
+                `DEFAULT_TOPUP_SHOT_MULTIPLIER` times `shots`.
+            decoder: The sinter decoder.
+            batch_size: Tasks handed to each `sinter.collect` call.
+            max_workers: Most worker processes to start, capped at the CPU count.
+
+        Returns:
+            The results, also stored as `results`, keyed by placement; each holds its
+            `strong_id`, `shots`, `errors` and `ler`.
+
+        Raises:
+            ValueError: If a sampling setting is out of range, or a placement in
+                `profile` is not valid on the chip.
+            RuntimeError: If called from a `.py` script with no
+                `if __name__ == "__main__":` guard.
         """
         sampler = ErrorFloorSampler(
             decoder=decoder,
@@ -215,8 +251,7 @@ class ProfilingExp(Experiment):
     # ------------------------------------------------------------------
 
     def summary(self) -> Dict[str, object]:
-        """Compact facts describing the experiment, for display surfaces
-        (visualization headers, HTML exports, reprs)."""
+        """Summarize the chip, the tile and the number of candidate placements."""
         return {
             "chip": self.chip.summary(),
             "tile": self.tile.summary(),
@@ -300,6 +335,7 @@ class ProfilingExp(Experiment):
         *,
         extra_styles: Optional[Mapping[str, VisualizationStyle]] = None,
     ):
+        """Show the PER, candidate-placement, average-PER and LER views of a run."""
         from qsnow.visualize.interactive import visualize_interactive
 
         styles = self._interactive_styles(results)

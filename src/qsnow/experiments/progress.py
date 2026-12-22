@@ -58,6 +58,7 @@ class Phase:
         self._bar = bar
 
     def advance(self, step: float = 1) -> None:
+        """Credit `step` items of progress; a fraction of an item is allowed."""
         self._row.completed += step
         if self._bar is not None:
             self._bar.update(step)
@@ -69,6 +70,7 @@ class Phase:
         completed: Optional[float] = None,
         **_ignored: Any,
     ) -> None:
+        """Set the phase's total or completed count; other keywords are ignored."""
         if total is not None:
             self._row.total = total
             if self._bar is not None:
@@ -84,19 +86,26 @@ class Phase:
 class PhasedProgress:
     """A progress display for a job made of sequential phases.
 
-    Use as a context manager and open each phase with ``phase()`` (or ``track()``
-    to wrap an iterable)::
+    Use as a context manager and open each phase with `phase()` (or `track()`
+    to wrap an iterable):
 
-        with self.progress(phases=2) as prog:
-            for item in prog.track(items, "Generating circuits"):
-                ...
-            with prog.phase("Sampling circuits", total=n, show_eta=False) as ph:
-                ...  # ph.advance(k) from a callback
+    ```python
+    with self.progress(phases=2) as prog:
+        for item in prog.track(items, "Generating circuits"):
+            ...
+        with prog.phase("Sampling circuits", total=n, show_eta=False) as ph:
+            ...  # ph.advance(k) from a callback
+    ```
 
-    ``phases`` is used only to label each bar ``[i/phases]`` for a sense of
-    overall position. A phase that stops early with no error (e.g. sinter hitting
-    ``max_errors`` before ``max_shots``) is shrunk to its completed count so it
-    reads as finished rather than stalled.
+    A phase that stops early with no error (e.g. sinter hitting `max_errors`
+    before `max_shots`) is shrunk to its completed count so it reads as finished
+    rather than stalled.
+
+    Args:
+        title: A line written above the bars when the display opens.
+        phases: The number of phases, used only to label each bar `[i/phases]` for
+            a sense of overall position.
+        disable: Track the phases without drawing any bars.
     """
 
     def __init__(
@@ -134,8 +143,14 @@ class PhasedProgress:
     ) -> Iterator[Phase]:
         """Open the next sequential phase as its own bar.
 
-        ``show_eta=False`` hides the remaining-time estimate (useful when the
-        phase advances in coarse, bursty steps that make an ETA jump around).
+        Args:
+            description: The bar's label, after its `[i/phases]` position.
+            total: The number of items in the phase, if known.
+            show_eta: Whether to show the remaining-time estimate; hide it when the
+                phase advances in coarse, bursty steps that make an ETA jump around.
+
+        Yields:
+            The handle that advances the phase.
         """
         self._index += 1
         label = (
@@ -179,7 +194,13 @@ class PhasedProgress:
         description: str,
         total: Optional[float] = None,
     ) -> Iterator:
-        """Iterate ``iterable`` as a phase of its own, advancing once per item."""
+        """Iterate `iterable` as a phase of its own, advancing once per item.
+
+        Args:
+            iterable: The items to yield.
+            description: The phase's label.
+            total: The number of items. Defaults to `len(iterable)` where it has one.
+        """
         if total is None:
             try:
                 total = len(iterable)  # type: ignore[arg-type]

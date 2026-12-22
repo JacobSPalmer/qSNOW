@@ -128,6 +128,11 @@ class ProfileRun:
 
     @property
     def chip(self) -> Chip:
+        """The chip the sweep ran on.
+
+        Raises:
+            AttributeError: If the experiment has no chip.
+        """
         chip = getattr(self.experiment, "chip", None)
         if chip is None:
             raise AttributeError(
@@ -157,6 +162,7 @@ class ProfileRun:
 
     @property
     def shots(self) -> Optional[int]:
+        """Baseline shots per placement, as recorded in the run config, or None."""
         return self.results.run_config.get("shots")
 
     def ler_intervals(
@@ -167,6 +173,9 @@ class ProfileRun:
         Computed from the stored `errors`/`shots` counts, so it needs no re-run. This is
         the measurement uncertainty on each placement; the sweep itself visits every
         valid placement, so there is no sampling uncertainty on the distribution.
+
+        Args:
+            confidence: The intervals' confidence level.
         """
         from scipy.stats import binomtest
 
@@ -182,10 +191,14 @@ class ProfileRun:
         )
 
     def values(self, scope: Literal["ler", "errors"] = "ler") -> np.ndarray:
+        """Return `lers` for `scope="ler"`, otherwise `error_counts`."""
         return self.lers if scope == "ler" else self.error_counts
 
     def stats(self) -> Dict[str, float]:
-        """Spread of this run's LERs. `ratio` is `inf` when some placement saw no errors."""
+        """Spread of this run's LERs, with its total runtime.
+
+        `ratio` is `inf` when some placement saw no errors.
+        """
         lers = self.lers
         lo, hi = float(lers.min()), float(lers.max())
         return {
@@ -235,11 +248,16 @@ class ProfileRun:
     def export(
         self, path: Optional[PathLike] = None, *, chip_only: bool = False, **kwargs
     ):
-        """Write the same view to a standalone interactive HTML page, returning its path.
+        """Write the view `show()` opens to a standalone interactive HTML page.
 
-        Mirrors `show()`: the experiment's view by default, the chip's with `chip_only`.
-        Extra keyword arguments (`styles`, `title`, `label`, `include_plotlyjs`) are
-        forwarded to `qsnow.visualize.export.export_html`.
+        Args:
+            path: Where to write the page; `export_html` names one if omitted.
+            chip_only: Export the chip's view rather than the experiment's.
+            **kwargs: Forwarded to `qsnow.visualize.export.export_html` (`styles`,
+                `title`, `label`, `include_plotlyjs`).
+
+        Returns:
+            The written path.
         """
         from qsnow.visualize.export import export_html
 

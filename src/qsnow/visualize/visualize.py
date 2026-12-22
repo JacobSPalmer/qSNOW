@@ -86,9 +86,17 @@ _SHAPE_TYPES = {
 
 @dataclass
 class QubitStyle:
+    """How one qubit is drawn.
+
+    Attributes:
+        color: A color name, or a raw value the view's `ColorbarSpec` maps to a color.
+        marker: `"s"` for a square, `"o"` for a circle.
+        size: Diameter in data (axis) units, so qubits scale naturally on zoom and pan.
+        custom_hovertext: The qubit's hover text, as plotly HTML.
+    """
+
     color: ColorLike = "lightgray"
     marker: str = "s"
-    # diameter in data (axis) units, so qubits scale naturally on zoom/pan
     size: float = 0.5
     alpha: float = 1.0
     edgecolor: str = "black"
@@ -98,18 +106,26 @@ class QubitStyle:
 
 @dataclass
 class ColorbarSpec:
-    # A plotly colorscale name, or an explicit [[frac, color], ...] list (see
-    # `_floored_colorscale`).
+    """The scale a view's raw values are mapped through, and the colorbar labelling it.
+
+    Attributes:
+        colorscale: A plotly colorscale name, or a `[[frac, color], ...]` list.
+        label: The colorbar's title.
+        tickvals: Explicit tick positions, in the same units as `cmin`/`cmax`. A
+            log-scaled style feeds log10 values as colors and uses these, with
+            `ticktext`, to label the bar in the original units.
+        ticktext: The labels for `tickvals`.
+        title_side: `"right"` keeps a lone title from eating into the bar's length;
+            `"bottom"` reads better when several bars sit side by side and their titles
+            would otherwise run vertically.
+    """
+
     colorscale: Union[str, List[List[Any]]]
     cmin: float
     cmax: float
     label: str = ""
-    # Explicit tick positions/labels, in the same units as cmin/cmax. A log-scaled style
-    # feeds log10 values as colors and uses these to label the bar in the original units.
     tickvals: Optional[List[float]] = None
     ticktext: Optional[List[str]] = None
-    # 'right' keeps a lone title from eating into the bar's length; 'top' reads better
-    # when several bars sit side by side and their titles would otherwise run vertically.
     title_side: str = "right"
 
 
@@ -124,7 +140,14 @@ class CouplerCasingStyle:
 
 @dataclass
 class CouplerStyle:
-    """How one coupler is drawn, represented as a line between the two qubits it joins."""
+    """How one coupler is drawn, represented as a line between the two qubits it joins.
+
+    Attributes:
+        color: A color name, or a raw value the view's colorbar maps to a color.
+        width: Line width in pixels.
+        custom_hovertext: The coupler's hover text, as plotly HTML.
+        casing: An outline drawn beneath the line; `None` draws none.
+    """
 
     color: ColorLike = "lightgray"
     width: float = 2.0
@@ -136,17 +159,30 @@ class CouplerStyle:
 # TODO - add options in logical style for text or perhaps add a title style
 @dataclass
 class LogicalStyle:
+    """How a placed tile's outline and its "tile N" label are drawn.
+
+    Attributes:
+        title: The tile's tag name. Not drawn: the label shows the tile's index.
+        edgecolor: Color of the outline and the label.
+        facecolor: Fill inside the outline; `"none"` leaves it transparent.
+        label_size: Font size of the "tile N" label, in points.
+    """
+
     title: Optional[str] = None
     edgecolor: ColorLike = "red"
     facecolor: ColorLike = "none"
     alpha: float = 1.0
     linewidth: float = 2.0
-    label_size: float = 10  # font size of the "tile N" label, in points
+    label_size: float = 10
 
 
 @dataclass(frozen=True)
 class ModuleOutlineStyle:
-    """How the border of each module of a stitched chip is drawn."""
+    """How the border of each module of a stitched chip is drawn.
+
+    Attributes:
+        dash: A plotly line dash style.
+    """
 
     edgecolor: str = "dimgray"
     linewidth: float = 1.5
@@ -156,32 +192,45 @@ class ModuleOutlineStyle:
 
 @dataclass
 class VisualizationStyle:
+    """A complete chip view: how its qubits, couplers, tiles and module seams are drawn.
+
+    Attributes:
+        style_fn: Maps each qubit to its `QubitStyle`.
+        colorbar: The scale raw qubit colors are read against; `None` when every color
+            is a color name.
+        logical_style: Maps each placed tile's tag to its `LogicalStyle`; `None` draws
+            no tile outlines.
+        desc: One-line description of what this style shows, captioned next to the
+            style dropdown in `visualize_interactive`.
+        coupler_style: Maps each coupler to its `CouplerStyle`; `None` draws no coupler
+            layer. Every default style leaves it `None`: while couplers follow their
+            endpoints they are a function of the qubit rates already on screen, so
+            drawing them would restate that data as if it were a second measurement (and
+            couplers outnumber qubits ~2:1). Style factories opt in via their own
+            `couplers=` argument, as `noise_heatmap_style` does.
+        coupler_colorbar: A scale of the coupler layer's own; `None` shares `colorbar`.
+            Needed whenever qubit and coupler rates occupy different ranges: measured
+            two-qubit rates typically run several times higher, and one shared scale
+            would flatten the qubit variation. Costs a second (invisible) trace, since
+            plotly draws one colorbar per trace.
+        qubit_labels: Write each qubit's index into its marker. Legible at a few hundred
+            qubits, illegible past that, and it costs one annotation per qubit.
+        qubit_label_size: Font size of those index labels, in points.
+        axis_labels: Show the coordinate tick labels (0, 1, ...) on both axes. Turn off
+            for dense chips or print figures; the tick marks and grid stay.
+        module_outline: Border drawn around each module of a `QuiltedChip`, so seams
+            stay visible on every view; `None` draws none. Other chips never draw one.
+    """
+
     style_fn: Callable[[Qubit], QubitStyle]
     colorbar: Optional[ColorbarSpec] = None
     logical_style: Optional[Callable[[Tag], LogicalStyle]] = None
-    # One-line description of what this style shows, surfaced as a caption
-    # next to the style dropdown in `visualize_interactive()`.
     desc: Optional[str] = None
-    # Optional edge layer, mirroring `logical_style`. Left None by every default style:
-    # while couplers sit at their derived value they are a function of the qubit rates
-    # already on screen, so drawing them would restate that data as if it were a second
-    # measurement (and couplers outnumber qubits ~2:1). Style factories opt in via their
-    # own `couplers=` argument - see `noise_heatmap_style`.
     coupler_style: Optional[Callable[[Coupler], CouplerStyle]] = None
-    # Give the coupler layer its own scale instead of sharing `colorbar`. Needed whenever
-    # qubit and coupler rates occupy different ranges - measured two-qubit rates typically
-    # run several times higher, and one shared scale would flatten the qubit variation.
-    # Costs a second (invisible) trace, since plotly draws one colorbar per trace.
     coupler_colorbar: Optional[ColorbarSpec] = None
-    # Write each qubit's index into its marker. Off by default: legible at a few hundred
-    # qubits, illegible past that, and it costs one annotation per qubit.
     qubit_labels: bool = False
-    qubit_label_size: float = 12  # font size of those index labels, in points
-    # Coordinate tick labels (0, 1, ...) on both axes. Off for dense chips or print
-    # figures; the tick marks and grid stay.
+    qubit_label_size: float = 12
     axis_labels: bool = True
-    # Border around each module of a `QuiltedChip`, on by default so seams stay visible
-    # on every view. Any other chip draws none.
     module_outline: Optional[ModuleOutlineStyle] = ModuleOutlineStyle()
 
 
@@ -265,7 +314,7 @@ def _axis_label_layout(style: VisualizationStyle) -> Dict[str, bool]:
 
 
 def _show_couplers(chip: Chip, couplers: Union[bool, str]) -> bool:
-    """Resolve a `couplers=` argument, where "auto" means "only if they'd show anything".
+    """Resolve a `couplers=` argument; "auto" means "only if they'd show anything".
 
     A coupler layer is worth its ink only when the rates are not still a function of the
     qubit rates the same figure already draws - see `Chip.has_independent_couplers`.
@@ -352,8 +401,13 @@ def noise_heatmap_style(
 ) -> VisualizationStyle:
     """Color each qubit by its noise value `p`, normalized across the chip.
 
-    Couplers join the same scale when they carry rates of their own; `couplers=True`/`False`
-    forces the layer on or off.
+    Args:
+        chip: The chip whose rates set the scale.
+        colorscale: A plotly colorscale name.
+        limits: The scale's `(lo, hi)`; `None` spans the rates drawn.
+        desc: One-line caption, shown by `visualize_interactive`.
+        couplers: Draw the couplers on the same scale. `"auto"` draws them only when
+            they carry rates of their own; `True`/`False` forces the layer on or off.
     """
     show_couplers = _show_couplers(chip, couplers)
     p_values = [qubit.noise.p for qubit in chip.qubits]
@@ -438,13 +492,12 @@ def _log_colorbar(
     *,
     labelled: Optional[Tuple[int, ...]] = None,
 ) -> Tuple[ColorbarSpec, Callable[[float], float]]:
-    """A log10 colorbar over `[lo, hi]` (already in log10), plus the transform to apply to
-    each raw value.
+    """A log10 colorbar over `[lo, hi]`, plus the transform to apply to each raw value.
 
-    The colour machinery stays linear; only the numbers handed to it are logarithms, which
-    keeps `_resolve_fill` and the colorbar code free of any scale special-casing.
-    `labelled` defaults to the rule for this bar's own span; a multi-bar style passes one
-    shared value.
+    `lo` and `hi` are already in log10. The colour machinery stays linear; only the
+    numbers handed to it are logarithms, which keeps `_resolve_fill` and the colorbar
+    code free of any scale special-casing. `labelled` defaults to the rule for this
+    bar's own span; a multi-bar style passes one shared value.
     """
     if lo == hi:
         lo, hi = lo - 0.5, hi + 0.5
@@ -533,28 +586,40 @@ def device_heatmap_style(
     tile_label_size: float = 10,
     seam_casing: Optional[CouplerCasingStyle] = CouplerCasingStyle(),
 ) -> VisualizationStyle:
-    """Qubit and coupler error rates together, each on its own independently scaled colorbar.
+    """Qubit and coupler error rates together, each on its own independently scaled bar.
 
-    The view for a chip whose couplers carry measured rates. Unlike `noise_heatmap_style`,
-    the two layers do *not* share a scale: two-qubit rates typically run several times
-    higher than single-qubit ones, and one shared range would compress all the qubit
-    variation into the bottom of the bar. Two scales cost a second (invisible) trace,
-    since plotly draws at most one colorbar per trace.
+    The view for a chip whose couplers carry measured rates. Unlike
+    `noise_heatmap_style`, the two layers do *not* share a scale: two-qubit rates
+    typically run several times higher than single-qubit ones, and one shared range
+    would compress all the qubit variation into the bottom of the bar. Two scales cost a
+    second (invisible) trace, since plotly draws at most one colorbar per trace.
 
-    Two looks are available through `preset`. The default `"qsnow"` follows the package's
-    own conventions - square markers, black edges, the `hot_r` ramp, a blue logical outline
-    - so it sits beside `noise_heatmap_style` without looking like a different tool; the
-    coupler's own `Blues` ramp is the single, unavoidable deviation. `"device"` is the
-    denser device site-map look: circular qubits, perceptually uniform ramps, log rates.
+    Args:
+        chip: The chip whose rates set the scales.
+        preset: The look. `"qsnow"` follows the package's own conventions (square
+            markers, black edges, the `hot_r` ramp, a blue logical outline) so it sits
+            beside `noise_heatmap_style` without looking like a different tool; the
+            coupler's own `Blues` ramp is the single, unavoidable deviation. `"device"`
+            is the denser device site-map look: circular qubits, perceptually uniform
+            ramps, log rates.
+        log: Scale both bars logarithmically; `None` follows the preset.
+        labels: Write each qubit's index into its marker. Readable on a few hundred
+            qubits, not on a few thousand.
+        qubit_colorscale: The qubit ramp; `None` takes the preset's.
+        coupler_colorscale: The coupler ramp; `None` takes the preset's.
+        limits: The qubit scale's `(lo, hi)`; `None` spans the qubit rates.
+        coupler_limits: The coupler scale's `(lo, hi)`; `None` spans the coupler rates.
+        desc: One-line caption, shown by `visualize_interactive`.
+        axis_labels: `False` drops the coordinate numbers from both axes (marks and grid
+            stay), for dense chips or print figures.
+        label_size: Font size of the qubit index labels, in points.
+        tile_label_size: Font size of the "tile N" label on each placed tile, in points.
+        seam_casing: Outline drawn beneath each seam coupler of a `QuiltedChip` (a
+            dashed black outline by default), so seams stand apart from the couplers
+            inside a module while keeping their rate color; `None` draws them plain.
 
-    `log` follows the preset unless given explicitly. `labels=True` writes each qubit's
-    index into its marker - readable on a few hundred qubits, not on a few thousand, which
-    is why it is off by default; `label_size` is their font size in points, and
-    `tile_label_size` that of the "tile N" label on each placed tile.
-    `axis_labels=False` drops the coordinate numbers from both axes (marks and grid
-    stay), for dense chips or print figures. On a `QuiltedChip`, seam couplers keep
-    their rate color but are drawn inside `seam_casing` (a dashed black outline by
-    default) so they stand apart from couplers inside a module; `None` draws them plain.
+    Raises:
+        ValueError: If `preset` is not a known preset.
     """
     try:
         look = _DEVICE_PRESETS[preset]
@@ -685,6 +750,15 @@ def coupler_heatmap_style(
 def packing_profile_style(
     chip: Chip, profiles: Dict[Any, Dict], desc: Optional[str] = None
 ):
+    """Color the qubits that anchor a placement in `profiles` pink, the rest grey.
+
+    Args:
+        chip: The chip the profiles belong to.
+        profiles: Placement profiles keyed by the coordinate they are anchored at. A
+            profile's `bound` and `ler` entries, when present, show in the hover text.
+        desc: One-line caption, shown by `visualize_interactive`.
+    """
+
     def style_fn(qubit: Qubit) -> QubitStyle:
         profile = profiles.get(qubit.loc, {})
         valid = bool(profile)
@@ -712,6 +786,23 @@ def custom_heatmap_style(
     additional_hovertext: Optional[Dict[str, Dict[Coord, Any]]] = None,
     desc: Optional[str] = None,
 ) -> VisualizationStyle:
+    """Color each qubit by its value in `float_map`, grey where it has none.
+
+    Args:
+        chip: The chip the values belong to.
+        float_map: The value at each coordinate.
+        float_label: The value's name in the hover text.
+        colorscale: A plotly colorscale name.
+        limits: The scale's `(lo, hi)`; `None` spans `float_map`.
+        colorbar_label: The colorbar title; `None` uses `float_label`.
+        additional_hovertext: Extra hover lines as `{name: {coord: value}}`; float
+            values print to four decimals. A `"base"` entry replaces the coordinate as
+            the hover text's first line.
+        desc: One-line caption, shown by `visualize_interactive`.
+
+    Raises:
+        ValueError: If `float_map` is empty and no `limits` are given.
+    """
     if not (limits or float_map):
         raise ValueError(
             "custom_heatmap_style requires a non-empty `float_map` or explicit `limits`."
@@ -756,6 +847,16 @@ def area_selection_style(
     show_logicals=False,
     desc: Optional[str] = None,
 ):
+    """Color the qubits in `selection` red, the rest grey.
+
+    Args:
+        chip: The chip the selection was made on.
+        selection: The selected qubits, keyed by coordinate, as `Grid.select_rect`
+            returns them.
+        show_logicals: Also outline the placed tiles.
+        desc: One-line caption, shown by `visualize_interactive`.
+    """
+
     def style_fn(qubit: Qubit) -> QubitStyle:
         return QubitStyle(
             color="red" if selection.get(qubit.loc) else "lightgray",
@@ -788,8 +889,10 @@ def _seam_keys(chip: Chip) -> Set[CouplerKey]:
 
 
 def module_style(quilt: QuiltedChip, desc: Optional[str] = None) -> VisualizationStyle:
-    """Color each qubit by the module of `quilt` that holds it, and draw the seam
-    couplers joining two modules bold over the rest."""
+    """Color each qubit by the module of `quilt` holding it; draw seam couplers bold.
+
+    Seam couplers are the ones joining two modules.
+    """
     from plotly.colors import qualitative
 
     palette = qualitative.Pastel
@@ -833,7 +936,7 @@ def module_style(quilt: QuiltedChip, desc: Optional[str] = None) -> Visualizatio
 def _discrete_colormap_fn(
     n_range: Tuple[int, int], palette: Optional[List[str]] = None
 ) -> Callable[[int], str]:
-    """Map an integer index within `n_range` to a discrete color sampled from `palette`."""
+    """Map an integer within `n_range` to a discrete color sampled from `palette`."""
     if palette is None:
         from plotly.colors import qualitative
 
@@ -872,8 +975,7 @@ class _LayoutGeometry:
 
 
 def _axis_ranges(chip: Chip) -> Tuple[List[float], List[float]]:
-    """
-    The x and y ranges the frame installs - the single source of the figure's data aspect.
+    """The frame's x and y ranges - the single source of the figure's data aspect.
 
     The y range runs high-to-low so row 0 renders at the top, matching how a chip's
     coordinates are read.
@@ -885,7 +987,7 @@ def _axis_ranges(chip: Chip) -> Tuple[List[float], List[float]]:
 
 
 def _axis_spans(chip: Chip) -> Tuple[float, float]:
-    """Coordinate width and height of `_axis_ranges`, i.e. the aspect the plot must match."""
+    """Coordinate width and height of `_axis_ranges`: the aspect the plot must match."""
     (x0, x1), (y1, y0) = _axis_ranges(chip)
     return (x1 - x0, y1 - y0)
 
@@ -912,7 +1014,7 @@ def _text_px(text: str, font_px: int, *, bold: bool = False) -> int:
 
 
 def _colorbar_strip_px(bar: ColorbarSpec, font_px: int) -> int:
-    """Pixels to reserve for `bar` so its bar, tick labels and title all fit at `font_px`.
+    """Pixels to reserve for `bar` so its bar, tick labels and title fit at `font_px`.
 
     Tick labels sit to the right of the bar; a bottom title is anchored at the bar's left
     edge, so the strip must be at least as wide as the title; a side title is rotated and
@@ -1006,8 +1108,11 @@ def _outline_rect(
     fillcolor: ColorLike = "none",
     opacity: float = 1.0,
 ) -> Dict[str, Any]:
-    """The rect shape bordering a `length x height` region at `origin`, set half a
-    coordinate outside it so the border clears the qubit marks on its edge."""
+    """The rect shape bordering a `length x height` region at `origin`.
+
+    It sits half a coordinate outside the region, so the border clears the qubit marks
+    on its edge.
+    """
     x0, y0 = origin[0] - 0.5, origin[1] - 0.5
     return dict(
         type="rect",
@@ -1321,6 +1426,20 @@ def visualize(
     logical_color_gradient=False,
     show: bool = False,
 ) -> Figure:
+    """Draw `chip` into a plotly figure, as `style` describes.
+
+    Args:
+        chip: The chip to draw.
+        fig: A figure to draw into, keeping its shapes and annotations; its axes, size
+            and margins are replaced. `None` starts a new figure.
+        style: How the qubits, couplers and tiles are drawn.
+        logical_color_gradient: Give each placed tile its own outline color from a
+            discrete palette, in place of the style's.
+        show: Also display the figure.
+
+    Returns:
+        The figure drawn into.
+    """
     # Imported from the concrete submodules (not the `plotly.graph_objects` facade) since that
     # facade lazily resolves attributes via `__getattr__`, which defeats static type narrowing/hover.
     from plotly.graph_objs._figure import Figure

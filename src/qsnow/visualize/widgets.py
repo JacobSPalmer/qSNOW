@@ -62,12 +62,18 @@ def ler_cdf_explorer(
     run_sets: Mapping[str, ProfileRunSet],
     descriptions: Optional[Mapping[str, str]] = None,
 ) -> None:
-    """
-    `ler_cdf` of any of `run_sets` (`{label: ProfileRunSet}`), picked from a dropdown,
-    with an optional baseline from the same map and editable x-limits; a blank limit
-    box leaves that end on auto.
+    """The `ler_cdf` of any of `run_sets`, picked from a dropdown.
 
-    `descriptions` maps a label to the text appended to its figure's title.
+    A second dropdown adds an optional baseline from the same map, and two boxes edit
+    the x-limits; a blank limit box leaves that end on auto.
+
+    Args:
+        run_sets: The run sets to choose from, keyed by label.
+        descriptions: Text appended to each label's figure title, keyed by label.
+
+    Raises:
+        ImportError: If ipywidgets is not installed.
+        ValueError: If `run_sets` is empty.
     """
     widgets, display = _require_widgets()
     if not run_sets:
@@ -121,13 +127,22 @@ def chip_heatmap_explorer(
     log: bool = True,
     **style_kwargs,
 ) -> None:
-    """
-    The `device_heatmap_style` heatmap of any of `chips`, picked from a dropdown.
+    """The `device_heatmap_style` heatmap of any of `chips`, picked from a dropdown.
 
-    `chips` is a `{label: chip}` map or a sequence (labelled by tag name). The qubit and
-    coupler colour limits are editable, prefilled from `limits` and `coupler_limits`; a
-    pair applies only when both boxes are set, so a blank box means auto. `style_kwargs`
-    go straight to `device_heatmap_style`.
+    The qubit and coupler colour limits are editable boxes; a pair applies only when
+    both of its boxes are set, so a blank box means auto.
+
+    Args:
+        chips: The chips to choose from, as a `{label: chip}` map or a sequence
+            labelled by tag name.
+        limits: The qubit limit boxes' initial `(lo, hi)`.
+        coupler_limits: The coupler limit boxes' initial `(lo, hi)`.
+        log: Scale both colorbars logarithmically.
+        **style_kwargs: Passed straight to `device_heatmap_style`.
+
+    Raises:
+        ImportError: If ipywidgets is not installed.
+        ValueError: If `chips` is empty.
     """
     widgets, display = _require_widgets()
     if isinstance(chips, Mapping):

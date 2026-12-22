@@ -1,3 +1,5 @@
+"""Flake serialization and the data root auto-named exports are filed under."""
+
 from .paths import get_data_dir, set_data_dir
 
 # `serialize` imports the experiment stack, which reads `paths`; loading it on first

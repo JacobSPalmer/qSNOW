@@ -43,7 +43,7 @@ def noise_caption(chip: Chip, shots: Optional[int]) -> str:
 
 
 def chip_headline(chip: Chip, subject: str) -> str:
-    """`<subject> across LxH chip`, with the size in unit cells rather than coordinates."""
+    """`<subject> across LxH chip`, sized in unit cells rather than coordinates."""
     length, height = chip.unit_dims
     return f"{subject} across {length}x{height} chip"
 

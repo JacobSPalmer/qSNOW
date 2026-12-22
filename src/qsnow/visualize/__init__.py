@@ -1,3 +1,5 @@
+"""Plotly chip views, matplotlib sweep figures and notebook explorers."""
+
 from .distributions import *
 from .export import *
 from .interactive import *

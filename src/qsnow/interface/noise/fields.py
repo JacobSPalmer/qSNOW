@@ -1,5 +1,4 @@
-"""
-The numerics behind the noise distributions: Gaussian fields and marginal transforms.
+"""The numerics behind the noise distributions: Gaussian fields and marginal transforms.
 
 A `GaussianFieldDistribution` builds a landscape in two steps - a Gaussian field that
 carries only spatial structure, then a reshaping of its values into the requested
@@ -48,10 +47,12 @@ __all__ = [
 Center = Literal["mean", "median"]
 LogCenter = Literal["median", "geometric"]
 
-#: Smallest physical error rate a generator will assign. `NoiseProfile.p` admits 0.0, but
-#: a qubit with *no* noise is never what a landscape generator means; the truncated
-#: Gaussian generator has always used this floor.
 P_FLOOR = 1e-10
+"""Smallest physical error rate a generator will assign.
+
+`NoiseProfile.p` admits 0.0, but a qubit with *no* noise is never what a landscape
+generator means.
+"""
 
 
 def p_bounds() -> Tuple[float, float]:
@@ -62,13 +63,21 @@ def p_bounds() -> Tuple[float, float]:
 def skewed_target(
     location: float, deviation: float, skew: float, *, center: Center = "mean"
 ):
-    """
-    A frozen Pearson type III distribution with the requested shape.
+    """A frozen Pearson type III distribution with the requested shape.
 
     Pearson III is parameterised directly by its mean, standard deviation and skewness
-    (`scipy.stats.pearson3`); `skew > 0` gives a right-skewed (long upper tail)
-    distribution and `skew == 0` is exactly the normal. `center` selects which statistic
-    `location` pins: the mean, or the median (the "typical qubit" of a skewed landscape).
+    (`scipy.stats.pearson3`).
+
+    Args:
+        location: The statistic `center` names.
+        deviation: Standard deviation.
+        skew: Skewness; `skew > 0` gives a right-skewed (long upper tail) distribution
+            and `skew == 0` is exactly the normal.
+        center: Which statistic `location` pins: the mean, or the median (the "typical
+            qubit" of a skewed landscape).
+
+    Raises:
+        ValueError: If `deviation` is not positive or `center` is unrecognised.
     """
     if deviation <= 0:
         raise ValueError(f"deviation must be positive, given {deviation}.")
@@ -84,8 +93,9 @@ def skewed_target(
 def standardize(values) -> np.ndarray:
     """Centre by the sample mean and scale by the sample deviation.
 
-    Raises on a constant field: there is no scale to standardise by, and every
-    consumer here (a quantile map, a latent blend) needs one.
+    Raises:
+        ValueError: If `values` is constant: there is no scale to standardise by, and
+            every consumer here (a quantile map, a latent blend) needs one.
     """
     v = np.asarray(values, dtype=float)
     if np.ptp(v) == 0:  # exact, unlike `std()`, which carries rounding residue
@@ -94,14 +104,16 @@ def standardize(values) -> np.ndarray:
 
 
 def rank_percentiles(values) -> np.ndarray:
-    """
-    Each entry's percentile by rank, `(rank − ½) / n`, with average ranks for ties.
+    """Each entry's percentile by rank, `(rank − ½) / n`, with average ranks for ties.
 
     Depends on `values` only through their order, so any monotone transform of the
     field gives the same result. The `−½` keeps the extremes off 0 and 1, where a
     quantile function is infinite. This is the one place the package turns a field into
     percentiles: `quantile_map` pulls them through a target, `normal_scores` through
-    `Φ⁻¹`. Raises on a constant field, which has no order to use.
+    `Φ⁻¹`.
+
+    Raises:
+        ValueError: If `values` is constant, which has no order to use.
     """
     v = np.asarray(values, dtype=float)
     if np.ptp(v) == 0:  # exact, unlike `std()`, which carries rounding residue
@@ -110,24 +122,28 @@ def rank_percentiles(values) -> np.ndarray:
 
 
 def normal_scores(values) -> np.ndarray:
-    """
-    The rank-based Gaussian latent behind `values` (Gaussian anamorphosis):
-    `Φ⁻¹` of `rank_percentiles`.
+    """The rank-based Gaussian latent behind `values`: `Φ⁻¹` of `rank_percentiles`.
 
-    Recovers a standard-normal latent from *any* landscape - a generated one, or
-    measured rates imported onto the chip - which is what lets a coupler map be
-    correlated with whatever site map the chip currently holds.
+    This Gaussian anamorphosis recovers a standard-normal latent from *any* landscape -
+    a generated one, or measured rates imported onto the chip - which is what lets a
+    coupler map be correlated with whatever site map the chip currently holds.
+
+    Raises:
+        ValueError: If `values` is constant.
     """
     return norm.ppf(rank_percentiles(values))
 
 
 def blend_latents(a, b, correlation: float) -> np.ndarray:
-    """
-    `ρ·a + √(1 − ρ²)·b` over standardised `a` and `b`: a unit-variance latent whose
-    correlation with `a` is exactly `ρ` when `a` and `b` are independent.
+    """A unit-variance latent whose correlation with `a` is exactly `correlation`.
 
-    The two-variable linear model of coregionalization (the Cholesky factor of a 2×2
+    With `ρ = correlation`, the latent is `ρ·a + √(1 − ρ²)·b` over standardised `a`
+    and `b`, and the correlation is exact when `a` and `b` are independent. This is the
+    two-variable linear model of coregionalization (the Cholesky factor of a 2×2
     correlation matrix). `ρ = 1` returns `a`'s standardisation, `ρ = 0` returns `b`'s.
+
+    Raises:
+        ValueError: If `correlation` is outside [0, 1], or `a` or `b` is constant.
     """
     if not 0.0 <= correlation <= 1.0:
         raise ValueError(f"correlation must lie in [0, 1], given {correlation}.")
@@ -154,16 +170,23 @@ class _LogSpace:
 def log_skewed_target(
     location: float, deviation: float, skew: float, *, center: LogCenter = "median"
 ) -> _LogSpace:
-    """
-    A log-Pearson III target: Pearson III on log10(rate), returned in rate space.
+    """A log-Pearson III target: Pearson III on log10(rate), returned in rate space.
 
     This is the "LP3" distribution of flood-frequency analysis (USGS Bulletin 17B/17C),
     and it is the shape of the working-component bulk of calibration data: measured
-    error rates form a slightly right-skewed bell on a *log* axis. `deviation` is the
-    spread of log10(rate) in decades, `skew` the skewness of log10(rate) (0 gives a
-    log-normal), and `location` is a rate: the median (`center="median"`) or the
-    geometric mean `10 ** mean(log10 rate)` (`center="geometric"`). See `LogSkewContour`
+    error rates form a slightly right-skewed bell on a *log* axis. See `LogSkewContour`
     for which sample statistics to feed it.
+
+    Args:
+        location: A rate: the median (`center="median"`) or the geometric mean
+            `10 ** mean(log10 rate)` (`center="geometric"`).
+        deviation: Spread of log10(rate), in decades.
+        skew: Skewness of log10(rate); 0 gives a log-normal.
+        center: Which statistic `location` pins.
+
+    Raises:
+        ValueError: If `location` or `deviation` is not positive, or `center` is
+            unrecognised.
     """
     if location <= 0:
         raise ValueError(f"location must be a positive rate, given {location}.")
@@ -183,11 +206,10 @@ def log_skewed_target(
 def quantile_map(
     values, target, bounds: Tuple[float, float] | None = None
 ) -> np.ndarray:
-    """
-    Map a field onto `target`'s marginal, preserving the field's ordering.
+    """Map a field onto `target`'s marginal, preserving the field's ordering.
 
     Each value's rank percentile (`rank_percentiles`) is pulled through `target.ppf`
-    restricted to `bounds` (default `p_bounds()`). Restricting the *percentiles* to
+    restricted to `bounds`. Restricting the *percentiles* to
     `[F(lo), F(hi)]` rather than clipping the output is the same truncation `truncnorm`
     applies, so no mass piles up at either bound. The map is monotone, so ranks - and
     hence the field's spatial contours - are unchanged.
@@ -198,6 +220,15 @@ def quantile_map(
     given. (Standardising the field by its sample moments and applying `Φ` instead let
     the field's own finite-sample shape through; on a small correlated chip that moved
     the fitted skew by tens of percent between seeds.)
+
+    Args:
+        values: The field; only its order is used.
+        target: A frozen distribution with `cdf` and `ppf`, such as a scipy one or the
+            result of `log_skewed_target`.
+        bounds: The `(lower, upper)` rates to truncate to; defaults to `p_bounds()`.
+
+    Raises:
+        ValueError: If `values` is constant.
     """
     lo, hi = bounds if bounds is not None else p_bounds()
     u = rank_percentiles(values)
@@ -208,13 +239,12 @@ def quantile_map(
 def scale_gaussian_contour(
     values, deviation: float, alpha_ratio: float = 0.1
 ) -> np.ndarray:
-    """
-    The legacy contour reshape: rescale a Gaussian field to `deviation` about its own
-    mean, with an exponential soft clip that keeps the lower tail above a fence of
-    `alpha_ratio * mean` so no site reaches an absolute zero rate.
+    """Rescale a field to `deviation` about its own mean, with a soft clip above zero.
 
-    Kept verbatim from the original `generate_normal_contour_noise`, arithmetic and
-    order included, because its seeded output is part of the DATE record.
+    An exponential soft clip keeps the lower tail above a fence of `alpha_ratio * mean`,
+    so no site reaches an absolute zero rate. This is the `NormalContour` reshape; its
+    arithmetic and operation order are fixed because its seeded output is part of the
+    DATE record.
     """
     orig_values = np.array(values, dtype=float)
     deviation_factor = deviation / np.std(orig_values)
@@ -246,7 +276,7 @@ def scale_gaussian_contour(
 
 
 def iid_gaussian_field(chip: Chip, seed: int) -> Dict[Coord, float]:
-    """One independent standard-normal value per site: a field with no spatial structure."""
+    """An independent standard-normal value per site, with no spatial structure."""
     from numpy.random import default_rng
 
     coords = list(chip.noise_map.keys())
@@ -256,16 +286,25 @@ def iid_gaussian_field(chip: Chip, seed: int) -> Dict[Coord, float]:
 def correlated_gaussian_field(
     chip: Chip, mean_: float, deviation: float, seed: int, slope: int
 ) -> Dict[Coord, float]:
-    """
-    A spatially correlated Gaussian value per site, before any reshaping.
+    """A spatially correlated Gaussian value per site, before any reshaping.
 
-    White Gaussian noise (`RandomGaussian(mean_, deviation, seed)`) is drawn on a chip
-    padded by `slope + 1` unit cells, then box-averaged over an `SCTile(slope)` footprint
-    at every valid placement and cropped back to `chip`'s sites. The moving average is
-    what gives the landscape its correlation length (`slope`); every contour
-    distribution shares it, so their peaks and valleys coincide for the same seed. The
-    sampling order and the box arithmetic are part of the seeded contract and must not
-    change casually (`tests/interface/noise/baselines/`).
+    White Gaussian noise is drawn on a chip padded by `slope + 1` unit cells, then
+    box-averaged over an `SCTile(slope)` footprint at every valid placement and cropped
+    back to `chip`'s sites. The moving average is what gives the landscape its
+    correlation length; every contour distribution shares it, so their peaks and
+    valleys coincide for the same seed. The sampling order and the box arithmetic are
+    part of the seeded contract and must not change casually
+    (`tests/interface/noise/baselines/`).
+
+    Args:
+        chip: The chip whose sites the field covers.
+        mean_: Mean of the white noise, drawn as `RandomGaussian(mean_, deviation)`.
+        deviation: Standard deviation of the white noise.
+        seed: RNG seed of the white noise.
+        slope: Correlation length in unit cells: the distance of the averaging tile.
+
+    Raises:
+        ValueError: If `slope` is below 3; smaller tiles have no valid placements.
     """
     from ..chip import Chip
     from ..codes import SCTile

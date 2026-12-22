@@ -43,7 +43,10 @@ __all__ = [
 ]
 
 GuideLine = Tuple[float, str, str]
-"""A dashed reference line: `(position, label, color)`. An empty label draws the line alone."""
+"""A dashed reference line: `(position, label, color)`.
+
+An empty label draws the line alone.
+"""
 
 _SERIES_STYLES = [
     {"ls": "-", "marker": "o"},
@@ -105,7 +108,7 @@ def _encodings(series: Series) -> Tuple[Dict[str, str], Dict[str, dict]]:
 
 
 def _ink(key, colors: Dict[str, str], styles: Dict[str, dict]) -> Tuple[str, dict]:
-    """The colour and line style of run set `key`; the reference (`None`) is black, first style."""
+    """Colour and line style of `key`; the reference (`None`) is black, first style."""
     if key is None:
         return _REFERENCE_INK, next(iter(styles.values()), _SERIES_STYLES[0])
     return colors[key[1]], styles[key[0]]
@@ -135,8 +138,7 @@ def _guide_lines(
     fontsize: Optional[float] = None,
     vlabel_at: Literal["bottom", "top"] = "bottom",
 ) -> None:
-    """
-    Dashed reference lines, each labelled in its own colour.
+    """Dashed reference lines, each labelled in its own colour.
 
     Horizontal labels sit above their line at the left edge; vertical labels sit beside
     their line at `vlabel_at`, reading up from the bottom or across from the top.
@@ -177,7 +179,7 @@ def _guide_lines(
 
 
 def _spread_labels(ax, ends: Sequence[Tuple[int, float, str]], fontsize: float) -> None:
-    """Name each line at its right end, nudging labels apart in log space so none overlap."""
+    """Name each line at its right end, nudged apart in log space so none overlap."""
     lo, hi = np.log10(ax.get_ylim())
     step = (hi - lo) * 1.2 * fontsize / _axes_height_points(ax)
     placed: List[Tuple[int, float]] = []
@@ -230,19 +232,34 @@ def median_ler_plot(
     save: Optional[PathLike] = None,
     show: bool = True,
 ) -> Optional[Figure]:
-    """
-    Median LER over every placement against code distance, one line per run set.
+    """Median LER over every placement against code distance, one line per run set.
 
-    A falling line is below threshold, a rising one above it. The legend keys colour as
-    `color_label.format(color_key)` and line style as `style_label.format(style_key)`;
-    each line is named at its right end by `line_label.format(style_key, color_key)`,
-    and `reference` by `reference_label`. A hollow marker is a median placement that saw
-    no errors, drawn at the sampling floor (dotted line).
+    A falling line is below threshold, a rising one above it. A hollow marker is a
+    median placement that saw no errors, drawn at the sampling floor (dotted line).
 
-    `fit_line` draws each set's log-linear fit (dotted, the line whose slope gives Λ;
-    see `lambda_fit`), and `fit_label` appends that Λ to its line-end name; either works
-    alone, and a set with fewer than three distances that saw errors gets neither. `hlines`/`vlines` add dashed `(position, label, color)` reference lines.
-    `save` writes the figure there at `dpi`; `show=False` returns the figure instead.
+    Args:
+        series: The run sets to draw, keyed `(style_key, color_key)`: colour follows
+            `color_key`, line style `style_key`.
+        reference: A further run set, drawn in black.
+        reference_label: The reference's name, in the legend and at its line end.
+        color_label: Legend entry of each colour, as `color_label.format(color_key)`.
+        style_label: Legend entry of each line style, as
+            `style_label.format(style_key)`.
+        line_label: Name set at each line's right end, as
+            `line_label.format(style_key, color_key)`.
+        fit_line: Draw each set's log-linear fit, dotted: the line whose slope gives Λ
+            (see `lambda_fit`).
+        fit_label: Append the fitted Λ to each line-end name. Either fit option works
+            alone; a set with fewer than three distances that saw errors gets neither.
+        hlines: Dashed horizontal reference lines at LER values.
+        vlines: Dashed vertical reference lines at distances.
+        figsize: Overall `(width, height)` in inches, in place of the default.
+        dpi: The figure's dpi, which a saved file keeps.
+        save: Write the figure to this path before showing it.
+        show: Show the figure; pass `False` to get the `Figure` back instead.
+
+    Returns:
+        The figure when `show=False`, else `None`.
     """
     import matplotlib.pyplot as plt
     from matplotlib.lines import Line2D
@@ -368,18 +385,35 @@ def lambda_step_plot(
     save: Optional[PathLike] = None,
     show: bool = True,
 ) -> Optional[Figure]:
-    """
-    Suppression at each +2 step in distance, Λ(d) = median LER(d) / median LER(d + 2)
-    (`step_suppression`), one line per run set.
+    """Suppression factor Λ at each +2 step in distance, one line per run set.
 
-    Above the dotted line (Λ > 1) the larger code does better; the shaded band (Λ < 1)
-    is where it does worse. `series`, `reference` and `line_label` are as in
-    `median_ler_plot`. Sets reaching the last step are named in the right margin, those
-    that stop early under their last point. A step with a no-error end is left as a
-    gap, and a set with no +2 step at all is skipped. `ylim` defaults to the data's
-    range.
-    `vlines` positions are the step's lower distance (`11` marks the 11–13 step). `save`
-    writes the figure there at `dpi`; `show=False` returns the figure instead.
+    Λ(d) = median LER(d) / median LER(d + 2), as `step_suppression` computes it. Above
+    the dotted line (Λ > 1) the larger code does better; the shaded band (Λ < 1) is
+    where it does worse. Sets reaching the last step are named in the right margin,
+    those that stop early under their last point. A step with a no-error end is left
+    as a gap, and a set with no +2 step at all is skipped.
+
+    Args:
+        series: The run sets to draw, keyed `(style_key, color_key)`: colour follows
+            `color_key`, line style `style_key`.
+        reference: A further run set, drawn in black.
+        reference_label: The reference's name at its line end.
+        line_label: Name set at each line's end, as
+            `line_label.format(style_key, color_key)`.
+        ylim: `(low, high)` range of the y-axis. Defaults to the data's range.
+        hlines: Dashed horizontal reference lines at Λ values.
+        vlines: Dashed vertical reference lines at steps, each placed by the step's
+            lower distance (`11` marks the 11–13 step).
+        figsize: Overall `(width, height)` in inches, in place of the default.
+        dpi: The figure's dpi, which a saved file keeps.
+        save: Write the figure to this path before showing it.
+        show: Show the figure; pass `False` to get the `Figure` back instead.
+
+    Returns:
+        The figure when `show=False`, else `None`.
+
+    Raises:
+        ValueError: If no run set has a +2 step with errors seen at both ends.
     """
     import matplotlib.pyplot as plt
 
@@ -495,18 +529,34 @@ def lambda_fit_plot(
     save: Optional[PathLike] = None,
     show: bool = True,
 ) -> Optional[Figure]:
-    """
-    Each run set's suppression factor Λ from a log-linear fit over its distances
-    (`lambda_fit`), as lying bars with their values printed.
+    """Each run set's fitted suppression factor Λ, as a horizontal bar with its value.
 
-    Bars inside the shaded band (Λ < 1) are above threshold. `series` and `reference`
-    are as in `median_ler_plot`; rows are named `row_label.format(style_key,
-    color_key)`, the reference first. Colour follows `color_key`; the second and later
-    `style_key`s are hatched. Whiskers show the `confidence` interval of the fitted
-    slope (`None` hides them). A † marks a set whose sweep stops short of the others'
-    largest distance; a set with fewer than three distances that saw errors gets a
-    note in place of a bar. `vlines` add dashed `(Λ, label, color)` reference lines. `save`
-    writes the figure there at `dpi`; `show=False` returns the figure instead.
+    Λ comes from a log-linear fit over the set's distances (`lambda_fit`). Bars inside
+    the shaded band (Λ < 1) are above threshold. Colour follows `color_key`; the second
+    and later `style_key`s are hatched. A † marks a set whose sweep stops short of the
+    others' largest distance; a set with fewer than three distances that saw errors
+    gets a note in place of a bar.
+
+    Args:
+        series: The run sets to draw, keyed `(style_key, color_key)`.
+        reference: A further run set, drawn in black.
+        reference_label: The reference's row name.
+        row_label: Name of each row, as `row_label.format(style_key, color_key)`; the
+            reference's row comes first.
+        confidence: Level of the whiskers showing the fitted slope's interval; `None`
+            hides them.
+        xmax: Right end of the x-axis. Defaults to just past the widest interval.
+        vlines: Dashed vertical reference lines at Λ values.
+        figsize: Overall `(width, height)` in inches, in place of the default.
+        dpi: The figure's dpi, which a saved file keeps.
+        save: Write the figure to this path before showing it.
+        show: Show the figure; pass `False` to get the `Figure` back instead.
+
+    Returns:
+        The figure when `show=False`, else `None`.
+
+    Raises:
+        ValueError: If no run set has three distances with errors seen.
     """
     import matplotlib.pyplot as plt
 
@@ -632,17 +682,33 @@ def runtime_plot(
     save: Optional[PathLike] = None,
     show: bool = True,
 ) -> Optional[Figure]:
-    """
-    Stacked bars of each distance's time in every sweep phase (`runtime_frame`), one
-    panel per run set.
+    """Stacked bars of each distance's time per sweep phase, one panel per run set.
 
-    `result_sets` is a single `ProfileRunSet` or a `{title: ProfileRunSet}` map; each
-    bar's height is that distance's total runtime. `grid=(nrows, ncols)` lays out the
-    panels (default near-square), filled row by row. `legend_cell=(row, col)`, counted
-    from 1, reserves that cell for the legend; by default the last cell holds it when
-    spare, otherwise it sits inside the first panel. `total_time` appends the run set's
-    runtime summed over every distance to its panel title. `save` writes the figure
-    there at `dpi`; `show=False` returns the figure instead.
+    The phases are those of `runtime_frame`; each bar's height is that distance's total
+    runtime.
+
+    Args:
+        result_sets: A single `ProfileRunSet`, or a `{title: ProfileRunSet}` map drawn
+            one panel per entry.
+        grid: `(nrows, ncols)` of the panels, filled row by row. Defaults to
+            near-square.
+        legend_cell: `(row, col)`, counted from 1, of a cell reserved for the legend.
+            By default the last cell holds it when spare, otherwise it sits inside the
+            first panel.
+        sharey: Give every panel the same time axis.
+        total_time: Append the run set's runtime summed over every distance to its
+            panel title.
+        figsize: Overall `(width, height)` in inches, in place of the default.
+        dpi: The figure's dpi, which a saved file keeps.
+        save: Write the figure to this path before showing it.
+        show: Show the figure; pass `False` to get the `Figure` back instead.
+
+    Returns:
+        The figure when `show=False`, else `None`.
+
+    Raises:
+        ValueError: If `result_sets` is empty, `grid` has too few cells for the panels
+            (and `legend_cell`, when given), or `legend_cell` lies outside the grid.
     """
     import matplotlib.pyplot as plt
 

@@ -1,3 +1,5 @@
+"""Physical chips: qubits and couplers on a lattice, their noise, and tile placement."""
+
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -74,13 +76,14 @@ def _join_coords(coords: List[Coord]) -> str:
 
 @dataclass(frozen=True)
 class PlacementRejection:
-    """
-    Why a tile cannot go at a location, and how the caller should treat that.
+    """Why a tile cannot go at a location, and how the caller should treat that.
 
-    `fatal` marks a malformed request (an off-lattice origin, a tile whose qubits
-    would land where the chip has no sites) that a caller should never silently
-    swallow; the alternative is an occupied or overflowing site, which is an ordinary
-    outcome of asking and is reported rather than raised.
+    Attributes:
+        reason: A message saying why the tile cannot go there.
+        fatal: Whether the request is malformed (an off-lattice origin, a tile whose
+            qubits would land where the chip has no sites), which a caller should
+            never silently swallow. Otherwise the site is occupied or overflowing,
+            an ordinary outcome of asking that is reported rather than raised.
     """
 
     reason: str
@@ -88,14 +91,31 @@ class PlacementRejection:
 
 
 class Chip(Grid):
-    """
-    Physical qubit chip, laid out on a `Lattice`.
+    """Physical qubit chip, laid out on a `Lattice`.
 
     Chip(L, H) creates L x H *unit cells*; how many coordinates that spans depends on
     the lattice. On the default `CHECKERBOARD` a cell is 2 coordinate units wide, so
     Chip(5, 5) spans (0,0)-(9,9) and only positions satisfying x % 2 == y % 2 hold a
     qubit. On `SQUARE` a cell is one coordinate, so Chip(5, 5) spans (0,0)-(4,4) with a
     qubit at every integer position.
+
+    Args:
+        length: Width in unit cells.
+        height: Height in unit cells.
+        noise_map: Initial qubit rates. Couplers follow their endpoints by
+            `spec.coupler_mode` unless `coupler_map` sets them.
+        coupler_map: Initial coupler rates, keyed by endpoint pair.
+        tiles: Tiles to place, keyed by origin, as in `add_tiles`.
+        tag: The chip's annotation.
+        spec: The record of how the chip's noise was produced; a fresh `ChipSpec` by
+            default. It is kept as given, so a caller passing both a spec and rate
+            maps is asserting they agree.
+        lattice: The site and coupler layout.
+
+    Attributes:
+        spec: The noise and coupler distributions, coupler mode and correlation the
+            chip's rates came from.
+        tiles: The tiles placed on the chip, in placement order.
     """
 
     # ------------------------------------------------------------------
@@ -137,7 +157,7 @@ class Chip(Grid):
 
     @classmethod
     def from_tile(cls, tile: LogicalTile):
-        "Chip constructor that builds a chip fit to a specific tile"
+        """Chip constructor that builds a chip fit to a specific tile."""
         return cls(*tile.unit_dims, tiles={(0, 0): tile}, lattice=tile.lattice)
 
     def _fill_lattice(self) -> None:
@@ -146,7 +166,7 @@ class Chip(Grid):
             self._qubits[coord] = Qubit(loc=coord)
 
     def _fill_couplers(self) -> None:
-        """Populate every adjacent site pair the lattice couples with a default Coupler."""
+        """Populate every site pair the lattice couples with a default Coupler."""
         for a, b in self.lattice.edges(self.length, self.height):
             self._couplers[coupler_key(a, b)] = Coupler((a, b))
 
@@ -156,21 +176,25 @@ class Chip(Grid):
 
     @property
     def noise_map(self) -> Dict[Coord, NoiseProfile]:
-        """Returns a map of coords to noise profile of qubit as a dict."""
+        """Each qubit's noise profile, keyed by coordinate."""
         return {coord: q.noise for coord, q in self._qubits.items()}
 
     @property
     def couplers(self) -> List[Coupler]:
-        """Return all couplers on the chip as a flat list."""
+        """All couplers on the chip, as a flat list."""
         return list(self._couplers.values())
 
     @property
     def coupler_map(self) -> Dict[CouplerKey, NoiseProfile]:
-        """Returns a map of endpoint pairs to the coupler's noise profile as a dict."""
+        """Each coupler's noise profile, keyed by endpoint pair."""
         return {ends: c.noise for ends, c in self._couplers.items()}
 
     def coupler(self, a: Coord, b: Coord) -> Coupler:
-        """Return the coupler joining `a` and `b`, raising KeyError if they are unlinked."""
+        """Return the coupler joining `a` and `b`.
+
+        Raises:
+            KeyError: If no coupler joins `a` and `b`.
+        """
         try:
             return self._couplers[coupler_key(a, b)]
         except KeyError:
@@ -180,13 +204,12 @@ class Chip(Grid):
             ) from None
 
     def find_coupler(self, a: Coord, b: Coord) -> Optional[Coupler]:
-        """`coupler` without the raise - for hot paths that decide what to do on a miss."""
+        """`coupler` without the raise, for hot paths that handle a miss themselves."""
         return self._couplers.get(coupler_key(a, b))
 
     @property
     def has_independent_couplers(self) -> bool:
-        """
-        Whether any coupler carries information its two qubits do not.
+        """Whether any coupler carries information its two qubits do not.
 
         False while every coupler still equals the endpoint combination
         `derive_coupler_noise` produced.
@@ -202,12 +225,11 @@ class Chip(Grid):
 
     @property
     def tile_map(self) -> Dict[Coord, LogicalTile]:
-        """Returns a map of chip's logical tile by the respective tile origin as dict."""
+        """Each placed tile, keyed by its origin."""
         return {t.origin: t for t in self.tiles}
 
     def summary(self) -> Dict[str, object]:
-        """Compact facts describing the chip, for display surfaces
-        (visualization headers, HTML exports, reprs)."""
+        """Compact facts about the chip, for display surfaces."""
         return {
             "unit_size": self.unit_dims,
             "grid_size": (self.length, self.height),
@@ -268,9 +290,7 @@ class Chip(Grid):
     def set_coupler_noise_map(
         self, coupler_map: Dict[CouplerKey, NoiseProfile] | Dict[CouplerKey, float]
     ):
-        """
-        Assign coupler rates directly, overriding whatever they were derived from.
-        """
+        """Assign coupler rates directly, overriding whatever they were derived from."""
         self._write_coupler_rates(coupler_map)
         self._clear_coupler_model()
 
@@ -279,11 +299,11 @@ class Chip(Grid):
         self.spec.coupler_correlation = None
 
     def derive_coupler_noise(self, mode: CouplerMode = "mean") -> None:
-        """
-        Set every coupler's rate as a function of the two qubits it joins.
+        """Set every coupler's rate as a function of the two qubits it joins.
 
-        The options for mode determine how the coupler is set according to it's two endpoint qubits
-        with available options `mean`, `max`, `min`.
+        Args:
+            mode: How the two endpoint rates combine (`mean`, `max` or `min`); recorded
+                as `spec.coupler_mode`.
         """
         self._derive_coupler_rates(mode)
         self._clear_coupler_model()  # the derived rates replace any generated ones
@@ -300,16 +320,16 @@ class Chip(Grid):
     def generate_noise(
         self, dist: NoiseDistribution, seed: Optional[int] = None
     ) -> None:
-        """
-        Give every site the landscape `dist` produces, and record `dist` as the recipe.
+        """Give every site the landscape `dist` produces and record it as the recipe.
 
         Couplers are then re-derived from their endpoints with the chip's current mode,
         so a coupler rate is never left stale behind the site rates it was derived from.
         Apply `generate_coupler_noise` afterwards for couplers of their own.
 
-        If `seed` is given, it is used in place of the distribution's own, which is left
-        unchanged. This is useful for reusing NoiseDistributions while maintaining a set of
-        known/hard-coded seeds.
+        Args:
+            dist: The site landscape.
+            seed: Used in place of `dist`'s own seed, which is left unchanged, so one
+                distribution can be reused with a list of known seeds.
         """
         if seed is not None:
             dist = replace(dist, seed=seed)
@@ -360,19 +380,19 @@ class Chip(Grid):
     def generate_random_noise(
         self, range: Tuple[float, float] = (0.01, 0.05), seed: int | None = None
     ) -> None:
-        """Convenience function for `generate_noise(RandomUniform(range, seed=seed))`."""
+        """Shorthand for `generate_noise(RandomUniform(range, seed=seed))`."""
         self.generate_noise(RandomUniform(tuple(range), seed=seed))
 
     def generate_gaussian_noise(
         self, mean: float, deviation: float, seed: int | None = None
     ) -> None:
-        """Convenience function for `generate_noise(RandomGaussian(mean, deviation, seed=seed))`."""
+        """Run `generate_noise` with a `RandomGaussian` built from these arguments."""
         self.generate_noise(RandomGaussian(mean, deviation, seed=seed))
 
     def generate_normal_contour_noise(
         self, mean: float, deviation: float, seed: int | None = None, *, slope: int = 5
     ) -> None:
-        """Convenience function for `generate_noise(NormalContour(mean, deviation, slope=slope, seed=seed))`."""
+        """Run `generate_noise` with a `NormalContour` built from these arguments."""
         self.generate_noise(NormalContour(mean, deviation, slope=slope, seed=seed))
 
     def generate_skewed_contour_noise(
@@ -385,7 +405,7 @@ class Chip(Grid):
         center: Center = "mean",
         slope: int = 5,
     ) -> None:
-        """Convenience function for `generate_noise(SkewContour(location, deviation, skew, center, slope=slope, seed=seed))`."""
+        """Run `generate_noise` with a `SkewContour` built from these arguments."""
         self.generate_noise(
             SkewContour(location, deviation, skew, center, slope=slope, seed=seed)
         )
@@ -400,7 +420,7 @@ class Chip(Grid):
         center: LogCenter = "median",
         slope: int = 5,
     ) -> None:
-        """Convenience function for `generate_noise(LogSkewContour(location, deviation, skew, center, slope=slope, seed=seed))`."""
+        """Run `generate_noise` with a `LogSkewContour` built from these arguments."""
         self.generate_noise(
             LogSkewContour(location, deviation, skew, center, slope=slope, seed=seed)
         )
@@ -409,14 +429,25 @@ class Chip(Grid):
     # Tile operations
     # ------------------------------------------------------------------
     def add_tile(self, tile: LogicalTile, loc: Optional[Coord] = None) -> bool:
-        """
-        Add a `LogicalTile` to the chip. Returns `True` if tile was placed on chip successfully.
+        """Place `tile` on the chip, at `loc` or else where its circuit puts it.
 
-        A tile can only be added if the space the tile would occupy on the chip is not already occupied by another tile.
-        A space is free if and only if ALL qubits within the would-be tile placement are designated as `Status.INACTIVE`.
+        A tile can only be added where no other tile is: every qubit its footprint would
+        cover must be `Status.INACTIVE`. `placement_rejection` holds the full set of
+        constraints.
 
-        If the `loc` parameter is not specified, the tile will attempt to be placed according to the origin and bound of the tile (i.e., the upperleftmost coordinate in the Stim circuits).
-        If the `loc` parameter is specified, the tile will attempt to be shifted to be placed a the specified origin and cooresponding bound in respect to the now modified origin.
+        Args:
+            tile: The tile to place.
+            loc: The origin to move the tile to. Without one, the tile is placed at its
+                own origin, the upper-leftmost coordinate in its circuit.
+
+        Returns:
+            Whether the tile was placed. An occupied or overflowing footprint warns and
+            places nothing.
+
+        Raises:
+            ValueError: If the placement is malformed: the chip is a module of a quilt,
+                `loc` is not a lattice site, or the tile's qubits or coupler-priced
+                gates do not fit the chip's lattice.
         """
         region_origin = loc if loc else tile.origin
         if not self._validate_tile_placements_with_warnings(tile, region_origin):
@@ -449,18 +480,18 @@ class Chip(Grid):
         return all(placed)
 
     def clear_tiles(self) -> None:
-        """
-        Remove and clean all tiles currently on the chip.
-        """
+        """Remove and clean all tiles currently on the chip."""
         while self.tiles:
             self.pop_tile(len(self.tiles) - 1)
 
     def pop_tile(self, index: int) -> LogicalTile:
-        """
-        Pop and clean the tile at specified index in `Chip.tiles` list.
+        """Remove the tile at `index` in `tiles` and return it, reset.
 
-        Important to note, this does not delete the tile object but instead scrubs the qubits
-        within the tile, removes the chip from the tile (and vice versa), and returns the clean tile.
+        The tile object is not deleted: its qubits are scrubbed, it and the chip are
+        detached from each other, and it can be placed again.
+
+        Raises:
+            ValueError: If `index` is out of range.
         """
         if not 0 <= index < len(self.tiles):
             raise ValueError(
@@ -472,9 +503,10 @@ class Chip(Grid):
         return tile
 
     def remove_tile(self, tile: LogicalTile) -> LogicalTile:
-        """
-        `pop_tile` for a tile held by reference rather than by index: take `tile` off
-        the chip, scrub its qubits, and return it clean.
+        """`pop_tile` for a tile held by reference rather than by index.
+
+        Raises:
+            ValueError: If `tile` is not placed on this chip.
         """
         for i, placed in enumerate(self.tiles):
             if placed is tile:
@@ -501,22 +533,24 @@ class Chip(Grid):
         *,
         ignoring: Optional[Tuple[Coord, Coord]] = None,
     ) -> Optional[PlacementRejection]:
-        """
-        The first reason `tile` cannot go at `loc`, or None if it can.
+        """The first reason `tile` cannot go at `loc`, or None if it can.
 
         The single home of the placement constraints, in the order they are checked:
         the chip is not a module of a quilt; the origin is a lattice site; every tile
         qubit lands on a lattice site; the chip couples every pair the tile's two-qubit
         gates join, when the tile's ruleset prices gates from their coupler; the
-        footprint is unoccupied; the footprint is in
-        bounds; every site of the footprint, buffer included, is a qubit of the chip
-        (which a chip with holes, such as a quilt, may lack inside its bounds).
-        `is_valid_tile_placement`, `add_tile`, and `LogicalTile.shift_by` all decide
-        through here, so a new constraint is added once.
+        footprint is unoccupied; the footprint is in bounds; every site of the
+        footprint, buffer included, is a qubit of the chip (which a chip with holes,
+        such as a quilt, may lack inside its bounds). `is_valid_tile_placement`,
+        `add_tile`, and `LogicalTile.shift_by` all decide through here, so a new
+        constraint is added once.
 
-        `ignoring` is a footprint whose qubits do not count as occupied - the region a
-        placed tile currently holds, so that shifting it is not rejected for
-        overlapping itself.
+        Args:
+            tile: The tile to place.
+            loc: The origin it would take.
+            ignoring: A footprint whose qubits do not count as occupied: the region a
+                placed tile currently holds, so that shifting it is not rejected for
+                overlapping itself.
         """
         if self._quilt is not None:
             return PlacementRejection(
@@ -585,7 +619,7 @@ class Chip(Grid):
         return None
 
     def _uncoupled_gate_offsets(self, tile: LogicalTile) -> List[Coord]:
-        """The steps between gated qubits of `tile` that no coupler of this chip spans."""
+        """The steps between gated qubits of `tile` that no chip coupler spans."""
         return sorted(tile.gate_offsets - set(self.lattice.neighbor_offsets))
 
     def _uncoupled_gates_message(self, tile: LogicalTile) -> str:
@@ -676,17 +710,20 @@ class Chip(Grid):
         interactive: bool = False,
         couplers: Union[bool, str] = "auto",
     ) -> None:
-        """
-        Display a visualization of the chip's qubit layout.
+        """Display a visualization of the chip's qubit layout.
 
-        Renders a single static view by default. With `interactive=True`, shows a figure
-        with a dropdown to switch between the standard views (status / CSS type / noise
-        heatmap, plus couplers where they apply), extended by any `extra_styles`
-        (name -> style). Passing `style` renders that one style statically instead.
+        Renders a single static view by default.
 
-        `couplers` controls the edge layer: "auto" (default) draws it only when the
-        couplers carry rates of their own rather than values derived from their qubits;
-        True or False force it on or off.
+        Args:
+            style: Render this one style statically instead.
+            extra_styles: Further views for the interactive dropdown, by name. Used only
+                with `interactive=True` and no `style`.
+            interactive: Show a figure with a dropdown to switch between the standard
+                views (status / CSS type / noise heatmap, plus couplers where they
+                apply).
+            couplers: The coupler layer of the default static view. `"auto"` draws it
+                only when the couplers carry rates of their own rather than values
+                derived from their qubits; True or False force it on or off.
         """
         from qsnow.visualize import (
             default_interactive_styles,
@@ -719,10 +756,10 @@ class Chip(Grid):
     # ------------------------------------------------------------------
 
     def copy(self, copy_tiles: bool = False) -> Chip:
-        """
-        Returns a deepcopy of the chip with all parameters.
+        """Return a deep copy of the chip: its rates, tag and spec.
 
-        Optionally, the tiles placed on the chips can be deep copied as well.
+        Args:
+            copy_tiles: Place a copy of each of the chip's tiles on the new chip too.
         """
         # deepcopy so the copy never shares mutable tag/spec state with the original:
         # deriving couplers on a copy must not rewrite the original's recorded mode
@@ -744,12 +781,19 @@ class Chip(Grid):
             other.add_tile(t.copy(), c)
 
     def cut(self, start: Coord, length: int, height: int) -> Chip:
-        """
-        A new chip copying the `length x height` unit-cell region whose origin is `start`.
+        """A new chip copying the `length x height` unit-cell region at `start`.
 
-        `start` is a coordinate, as for `add_tile`. Sites and couplers inside the region
-        keep the parent's rates; couplers crossing its edge are dropped. Tiles are not
-        carried.
+        Sites and couplers inside the region keep the parent's rates; couplers crossing
+        its edge are dropped. Tiles are not carried.
+
+        Args:
+            start: The region's origin, a coordinate as for `add_tile`.
+            length: The region's width in unit cells.
+            height: The region's height in unit cells.
+
+        Raises:
+            ValueError: If the region does not start on a site, overflows the chip, or
+                covers a hole.
         """
         sub = Chip(length, height, lattice=self.lattice)
         footprint = sub.footprint_for(start, sub.length, sub.height)
@@ -772,12 +816,10 @@ class Chip(Grid):
         return self._rates_into(sub, in_parent)
 
     def divide(self, length: int, height: int, start: Coord = (0, 0)) -> List[Chip]:
-        """
-        Every whole `length x height` unit-cell `cut` that fits, tiling from `start`
-        row by row.
+        """Every whole `length x height` unit-cell `cut` that fits, tiling from `start`.
 
-        A named parent names its pieces `<name>_<i>` in that order. As with `cut`, the
-        pieces keep the parent's rates and carry no tiles.
+        Pieces are taken row by row, and a named parent names them `<name>_<i>` in that
+        order. As with `cut`, the pieces keep the parent's rates and carry no tiles.
 
         Raises:
             ValueError: If a dimension is not positive, no whole piece fits, or a piece
@@ -839,14 +881,21 @@ def fabricate_chips(
     name: str = "CHIP",
     lattice: Lattice = CHECKERBOARD,
 ) -> List[Chip]:
-    """
-    `count` independently sampled `length x height` chips, named `<name>_<i>`.
+    """`count` independently sampled `length x height` chips, named `<name>_<i>`.
 
-    Each chip draws its site landscape from `qubit_dist` and its coupler landscape from
-    `coupler_dist` (cross-correlated by `coupler_correlation`, as in
-    `Chip.generate_coupler_noise`), each with its own seed taken in turn from
-    `SeedSequence(seed)`, so a pool is reproducible for a given `seed`. Without a
-    `coupler_dist` the couplers follow their endpoints.
+    Args:
+        length: Each chip's width in unit cells.
+        height: Each chip's height in unit cells.
+        qubit_dist: The site landscape each chip draws from.
+        coupler_dist: The coupler landscape each chip draws from. Without one, the
+            couplers follow their endpoints.
+        count: How many chips to make.
+        coupler_correlation: How closely the coupler rates track their endpoints, as in
+            `Chip.generate_coupler_noise`.
+        seed: Seeds the `SeedSequence` that gives each landscape of each chip its own
+            seed in turn, so a pool is reproducible for a given `seed`.
+        name: The prefix of each chip's name.
+        lattice: The chips' lattice.
     """
     seeds = SeedSequence(seed).generate_state(2 * count)
     chips = []
@@ -863,7 +912,11 @@ def fabricate_chips(
 
 
 def noise_stats_frame(chips: Sequence[Chip]) -> pd.DataFrame:
-    """One row of `Chip.noise_stats` per chip, as `<component>_<stat>` columns, named by tag."""
+    """A frame of `Chip.noise_stats`, one row per chip.
+
+    Each row holds the chip's tag name under `name` and each statistic in a
+    `<component>_<stat>` column.
+    """
     return pd.DataFrame(
         [
             {

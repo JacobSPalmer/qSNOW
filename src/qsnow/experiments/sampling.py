@@ -1,6 +1,6 @@
 """Reusable sinter sampling for experiments.
 
-Sampling a large batch of circuits well takes more than one ``sinter.collect``
+Sampling a large batch of circuits well takes more than one `sinter.collect`
 call. This module owns that policy so experiments only have to supply tasks rather
 than worry about the nuances of optimizing the sampling process.
 """
@@ -105,9 +105,10 @@ def _chunked(items: Sequence, size: int) -> Iterator[List]:
 
 
 def _metadata_key(metadata: Any) -> str:
-    """A stable, hashable, controlled identity for a task, derived from its ``json_metadata``.
+    """A stable, hashable identity for a task, derived from its `json_metadata`.
 
-    Stats cannot be matched back to their tasks by ``strong_id`` in all sc
+    Tasks are built without a decoder, which `collect` supplies, so they have no
+    `strong_id` to match their stats back by.
     """
     return json.dumps(metadata, sort_keys=True, default=str)
 
@@ -165,8 +166,11 @@ class _TaskProgress:
 class SamplingRun:
     """The outcome of one `ErrorFloorSampler.collect`.
 
-    `stalled` holds the `json_metadata` of every task still at zero errors after
-    the top-up ceiling was spent.
+    Attributes:
+        stats: Each task's stats, with any top-up merged in.
+        timings: Seconds spent in each pass, keyed `sampling` and, if it ran, `topup`.
+        stalled: The `json_metadata` of every task still at zero errors after every
+            pass.
     """
 
     stats: List[sinter.TaskStats]
@@ -178,14 +182,27 @@ class SamplingRun:
 class ErrorFloorSampler:
     """Samples sinter tasks in batches, then tops up any that saw too few errors.
 
-    A single `sinter.collect` stops at whichever of `max_shots`/`max_errors``
+    A single `sinter.collect` stops at whichever of `max_shots`/`max_errors`
     comes first, so a quiet circuit can spend its whole shot budget and still record
     zero errors -- reported as a logical error rate of exactly 0. This sampler runs a
     second pass over exactly those tasks, sampling until each has seen at least
     `min_errors` errors (or until `max_topup_shots` is exhausted).
 
-    `collect_fn` is injected so the logic can be tested without
-    spawning worker processes.
+    Attributes:
+        decoder: The sinter decoder.
+        shots: Shot budget per task in the first pass.
+        max_errors: Errors at which a task's first pass stops early; None for no limit.
+        min_errors: The error floor the top-up pass samples up to; 0 skips the pass.
+        max_topup_shots: Shot ceiling of the top-up pass. Defaults to
+            `DEFAULT_TOPUP_SHOT_MULTIPLIER` times `shots`.
+        batch_size: Tasks handed to each `sinter.collect` call.
+        max_workers: Most worker processes to start, capped at the CPU count.
+        collect_fn: The collection function, injected so the logic can be tested
+            without spawning worker processes.
+
+    Raises:
+        ValueError: If `batch_size`, `shots` or `max_topup_shots` is below 1, or
+            `min_errors` is negative.
     """
 
     decoder: str = "pymatching"
@@ -215,10 +232,12 @@ class ErrorFloorSampler:
 
     @property
     def num_workers(self) -> int:
+        """Worker processes to start: `max_workers`, capped at the CPU count."""
         return min(self.max_workers, os.cpu_count() or 1)
 
     @property
     def tops_up(self) -> bool:
+        """Whether `collect` runs the top-up pass, i.e. `min_errors` is above 0."""
         return self.min_errors > 0
 
     @property
@@ -254,7 +273,18 @@ class ErrorFloorSampler:
         tasks: Sequence[sinter.Task],
         progress: Optional[PhasedProgress] = None,
     ) -> SamplingRun:
-        """Sample every task, then top up the ones below the error floor."""
+        """Sample every task, then top up the ones below the error floor.
+
+        Args:
+            tasks: The tasks to sample. Stats are matched back to their task by its
+                `json_metadata`, so each task's must be unique.
+            progress: The display each pass opens its phase on, if any.
+
+        Raises:
+            RuntimeError: If called from a `.py` script with no
+                `if __name__ == "__main__":` guard.
+            ValueError: If two tasks share their `json_metadata`.
+        """
         _require_main_guard()
         keys = [_metadata_key(t.json_metadata) for t in tasks]
         self._reject_duplicates(tasks, keys)

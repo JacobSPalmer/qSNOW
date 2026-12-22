@@ -1,3 +1,5 @@
+"""Logical tiles: Stim circuits anchored to a coordinate frame, and their noise."""
+
 from __future__ import annotations
 
 import logging
@@ -24,21 +26,30 @@ logger = logging.getLogger(__name__)
 
 
 class LogicalTile(Grid):
-    """
-    A Stim circuit anchored to a coordinate frame.
+    """A Stim circuit anchored to a coordinate frame.
 
-    `c2i` maps each qubit's (x, y) position (in the circuit's own frame, optionally
-    shifted by `shift_function`) to its integer index in the Stim circuit.
+    To place a tile on a chip, use `chip.add_tile` with a specified origin coordinate.
+    The tile keeps the noiseless circuit it was built from (`base_circuit`) and a
+    working copy that shifts rewrite, whose qubit positions `_c2i` maps to their Stim
+    indices.
 
-    To place a tile on a Chip, use chip.add_tile() with a specified origin coordinate.
+    Args:
+        base_circuit: The circuit the tile is built from; any noise in it is dropped.
+        origin: An offset added to every qubit coordinate of the circuit.
+        initial_shift: Re-expresses the circuit's coordinate plane once, before
+            `origin` applies, e.g. mapping a half-step grid onto integers:
+            `lambda *yx: (yx[1]*2, yx[0]*2)`. Copies keep the shifted circuit.
+        x_buffer: Coordinate columns of buffer added past the circuit's extent.
+        y_buffer: Coordinate rows of buffer added past the circuit's extent.
+        ruleset: The noise-injection rules; the tile type's default if not given.
+        tag: The tile's annotation.
+        spec: The reconstruction fields read by the serialize importers and `copy`; by
+            default a `TileSpec` naming the tile's type.
+        lattice: The lattice the tile's qubits lie on, or `"auto"` to infer it from the
+            circuit's coordinates.
 
-    Attributes:
-    _base_circuit (Circuit): Initial circuit used to define the tile
-    _circuit: Circuit -> Noise injected or spatially modified circuit built from the base circuit
-    _chip (Optional[Chip]) ->
-    _c2i: Dict[Coord, int]
-    tag (Tag) -> annotation (name/desc/metadata), same plain Tag as every Grid
-    spec (TileSpec) -> reconstruction fields read by serialize importers and copy()
+    Raises:
+        ValueError: If either buffer is negative.
     """
 
     spec: TileSpec
@@ -128,9 +139,14 @@ class LogicalTile(Grid):
     # ------------------------------------------------------------------
     @property
     def circuit(self) -> Circuit:
-        """
-        The STIM circuit created from the tile.
-        This circuit is modified from the inputted circuit with the underlying noise features of the tile's placement within the grid.
+        """The tile's circuit, with noise injected from its placement on the chip.
+
+        The noise is re-injected on every access: the tile's ruleset prices it from the
+        rates of the chip qubits and couplers the tile covers.
+
+        Raises:
+            AttributeError: If the tile is not placed on a chip; read `base_circuit`
+                before placement.
         """
         if not self.initialized():
             raise AttributeError(
@@ -140,9 +156,7 @@ class LogicalTile(Grid):
 
     @property
     def base_circuit(self) -> Circuit:
-        """
-        The original STIM circuit used to initialize the tile.
-        """
+        """The noiseless circuit the tile was built from, after any `initial_shift`."""
         return self._base_circuit
 
     @cached_property
@@ -176,23 +190,21 @@ class LogicalTile(Grid):
 
     @property
     def circuit_origin(self) -> Coord:
-        """
-        The origin (upper leftmost) coordinate of the qubit coordiantes ~within~ the circuit.
-        """
+        """The upper-leftmost qubit coordinate within the tile's circuit."""
         return self._origin_of(self._circuit)
 
     @property
     def circuit_bound(self) -> Coord:
-        """
-        The bound (bottom rightmost) coordinate of the qubit coordiantes ~within~ the circuit.
-        """
+        """The bottom-rightmost qubit coordinate within the tile's circuit."""
         coords = list(self._circuit.get_final_qubit_coordinates().values())
         return tuple(max(coord) for coord in zip(*coords))[:2]
 
     @property
     def chip(self) -> Chip:
-        """
-        The chip that the tile is placed on. If the tile is not initialized to a chip yet, an attribute error will be raised.
+        """The chip the tile is placed on.
+
+        Raises:
+            AttributeError: If the tile is not placed on a chip.
         """
         if not self._chip:
             raise AttributeError("Chip not assigned for the requested tile.")
@@ -200,8 +212,10 @@ class LogicalTile(Grid):
 
     @property
     def qubits(self) -> List[Qubit]:
-        """
-        A flat-list of qubits within the tile.
+        """The chip qubits the tile covers, buffer included, as a flat list.
+
+        Raises:
+            AttributeError: If the tile is not placed on a chip.
         """
         if not self.initialized():
             raise AttributeError(
@@ -211,10 +225,12 @@ class LogicalTile(Grid):
 
     @property
     def dims(self) -> Tuple[int, int]:
+        """The tile's size in unit cells, as `unit_dims` gives it."""
         return self.unit_dims
 
     @property
     def ruleset(self) -> Ruleset:
+        """The noise-injection rules applied whenever `circuit` is read."""
         return self._ruleset
 
     @ruleset.setter
@@ -222,6 +238,7 @@ class LogicalTile(Grid):
         self._ruleset = rs
 
     def summary(self) -> Dict[str, object]:
+        """Compact facts about the tile, for display surfaces."""
         return {
             "type": "Generic",
             "dims": self.dims,
@@ -229,15 +246,14 @@ class LogicalTile(Grid):
         }
 
     def qubit_at_index(self, index: int) -> Optional[Qubit]:
-        """
-        Return qubit cooresponding to the given circuit-level index.
-        """
+        """The qubit at circuit-level `index`, or None if it has no coordinates."""
         coord = self._circuit.get_final_qubit_coordinates().get(index)
         if coord:
             return self.loc((coord[0], coord[1]))
         return None
 
     def initialized(self) -> bool:
+        """Whether the tile is placed on a chip."""
         return self._chip is not None
 
     # ------------------------------------------------------------------
@@ -337,6 +353,14 @@ class LogicalTile(Grid):
     # ------------------------------------------------------------------
 
     def assign_chip(self, chip: Chip, new_origin: Coord):
+        """Attach the tile to `chip` at `new_origin` and mark the chip qubits it covers.
+
+        `Chip.add_tile` calls this once the placement is validated; place tiles through
+        it rather than calling this directly.
+
+        Raises:
+            ValueError: If the chip rejects the tile at `new_origin`.
+        """
         self._chip = chip
 
         # shift_by even for a zero shift, which shift_to skips: it selects the qubits
@@ -362,7 +386,12 @@ class LogicalTile(Grid):
         )
 
     def reset(self) -> None:
-        """Resets the tile back to uninitialized state, removing it from any active chip and housekeeping qubit statuses."""
+        """Return the tile to its unplaced state and detach it from its chip.
+
+        The chip qubits it covered are scrubbed, and its circuit and origin are restored
+        from the base circuit. The chip's `tiles` list is left as it is; remove a placed
+        tile with `Chip.pop_tile` or `Chip.remove_tile`, which call this.
+        """
         self._scrub_qubits()
         # A reset tile holds no chip qubits, so a re-placement transfers no statuses.
         # TODO - remove _c2i as a property and just use extract_c2i_map when necessary. It could technically save time to not have to remake the map everytime but
@@ -379,7 +408,15 @@ class LogicalTile(Grid):
 
     # TODO - at some point, just need to start tracking the shifts while only making the shifts on the returned object (i.e., when the circuit is "compiled")
     def shift_by(self, x: int, y: int):
-        """Shifts the current tile within the chip by `x` spaces left or right and y units up or down. A (x, y) shift is valid IFF x%2 == y%2."""
+        """Move the placed tile by `(x, y)` coordinate units.
+
+        The new position is judged by `Chip.placement_rejection`, discounting the region
+        the tile already holds so that it never overlaps itself. Qubit statuses and
+        types move with the tile.
+
+        Raises:
+            ValueError: If the chip rejects the new position.
+        """
         new_origin, new_bound = self.footprint_for(
             (self.origin[0] + x, self.origin[1] + y), self.length, self.height
         )
@@ -414,7 +451,11 @@ class LogicalTile(Grid):
         )
 
     def shift_to(self, new_origin: Coord):
-        """Shifts the current tile to the given origin point. A (x, y) point is valid IFF x%2 == y%2."""
+        """Move the placed tile so that its origin is `new_origin`.
+
+        Raises:
+            ValueError: If the chip rejects the new position.
+        """
         if new_origin != self.origin:
             x0, y0 = self.origin
             x1, y1 = new_origin
@@ -443,8 +484,7 @@ class LogicalTile(Grid):
     def _emit_channels(
         self, channels, operation_targs, i2q, rule, debug_tags
     ) -> List[str]:
-        """
-        The noise instructions for one side of an operation.
+        """The noise instructions for one side of an operation.
 
         One instruction per group the channel's filter selects, priced by the ruleset -
         which is what lets a channel read its rate from a `Coupler` rather than from the

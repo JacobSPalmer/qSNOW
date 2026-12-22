@@ -1,3 +1,5 @@
+"""The core object model: chips, tiles, lattices, noise and injection rules."""
+
 from .chip import *
 from .codes.rsc import *
 from .grid import *

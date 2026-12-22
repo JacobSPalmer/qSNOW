@@ -221,9 +221,9 @@ def _series_labels(
     """Name the profiled and baseline series, preferring each chip's noise-model name.
 
     `override` wins outright. Otherwise the names come from the flake, the same source
-    `_captions.noise_caption` reads, such as "normal contour" vs "uniform homogeneous". A
-    chip with no recorded model falls back to generic names: labelling the
-    figure "custom vs custom" would say less than "profiled vs baseline".
+    `_captions.noise_caption` reads, such as "normal contour" vs "uniform homogeneous".
+    A chip with no recorded model falls back to generic names: labelling the figure
+    "custom vs custom" would say less than "profiled vs baseline".
     """
     if override is not None:
         return override
@@ -257,8 +257,8 @@ def _pin_legend(ax, legend, x: float, y: float, loc: str) -> None:
     """Pin `legend`'s `loc` corner to `(x, y)` in axes fractions.
 
     `borderaxespad` is the gap matplotlib keeps between a legend and whatever it is
-    anchored to. Here the anchor is already the exact point we want the corner on, so the
-    pad would push the box off it - and there is no public setter for it.
+    anchored to. Here the anchor is already the exact point we want the corner on, so
+    the pad would push the box off it - and there is no public setter for it.
     """
     legend.set_loc(loc)
     legend.set_bbox_to_anchor((x, y), transform=ax.transAxes)
@@ -266,7 +266,7 @@ def _pin_legend(ax, legend, x: float, y: float, loc: str) -> None:
 
 
 def _stack_legend(ax, anchor, handles, labels: Sequence[str], **kwargs) -> None:
-    """Add a second legend to `ax`, stacked beneath `anchor` rather than in a fixed corner.
+    """Add a second legend to `ax`, stacked beneath `anchor` rather than in a corner.
 
     `loc="best"` scores the candidate corners against the axes' lines and patches only -
     another legend is invisible to it - so an auto-placed legend and a corner-pinned key
@@ -319,8 +319,8 @@ def _add_convention_legends(
     boxes - so the swatch matches what the reader is looking at.
 
     On the CDF panel the key stacks against `anchor` (the distance legend) so the two
-    cannot collide wherever `anchor` auto-placed itself. Pass `key_loc` to pin the key to
-    a corner of its own instead, leaving `anchor` free to sit elsewhere.
+    cannot collide wherever `anchor` auto-placed itself. Pass `key_loc` to pin the key
+    to a corner of its own instead, leaving `anchor` free to sit elsewhere.
     """
     from matplotlib.colors import to_rgba
     from matplotlib.lines import Line2D
@@ -470,7 +470,7 @@ def ler_cdf(
     save: Optional[PathLike] = None,
     show: bool = True,
 ) -> Optional[Figure]:
-    """Cumulative distribution of LER across every tile placement, one step per distance.
+    """Cumulative distribution of LER over every tile placement, one step per distance.
 
     The sweep is read from flakes under `directory`, or taken from `result_set` when
     the runs are already in memory (`ProfilingExp.sweep()` returns one).
@@ -483,8 +483,8 @@ def ler_cdf(
         result_set: The sweep's runs, keyed by distance, in place of `directory`.
         label: The sweep's name, as given to `ProfilingExp.sweep(label=...)`, when
             `directory` holds more than one sweep.
-        limits: `(low, high)` LER range of the x-axis, shared by both panels; `None`
-            leaves that end on auto.
+        limits: `(low, high)` x-axis range applied to every panel; `None` leaves that
+            end on auto.
         whisker: Add a horizontal boxplot of the same data beneath the CDF.
         band: Shade, in each distance's colour, the envelope of the profiled sweep's
             per-placement 95% Wilson intervals (`ProfileRun.ler_intervals`): the ECDF
@@ -519,8 +519,8 @@ def ler_cdf(
             The profiled/baseline key stacks directly against it, wherever it lands.
         key_loc: Pin the profiled/baseline key to a corner of its own instead. Aiming
             it at the corner `"best"` picks is the one combination that can collide.
-        title: Draw the chip caption above the axes; pass `False` for a figure whose
-            caption is set in the surrounding text.
+        title: Draw the chip caption as the figure title; pass `False` for a figure
+            whose caption is set in the surrounding text.
         add_title: A note appended to the caption; the whole title when `title=False`.
         dpi: The figure's dpi, which a saved file keeps.
         verbose: Print the per-distance spread and the chip's noise summary.
@@ -531,8 +531,8 @@ def ler_cdf(
         The figure when `show=False`, else `None`.
 
     Raises:
-        ValueError: If a sweep is given both as a directory and in memory, or an
-            in-memory sweep lacks one of `distances`.
+        ValueError: If `box_scale` is not positive, a sweep is given both as a
+            directory and in memory, or an in-memory sweep lacks one of `distances`.
     """
     import matplotlib.pyplot as plt
 
@@ -674,7 +674,7 @@ def ler_histogram(
     save: Optional[PathLike] = None,
     show: bool = True,
 ) -> Optional[Figure]:
-    """A grid of per-distance histograms of LER (or raw logical error count) by placement.
+    """A grid of per-distance histograms of LER, or logical error count, by placement.
 
     Args:
         distances: The distances to draw, in order. Defaults to `DEFAULT_DISTANCES`
@@ -684,11 +684,12 @@ def ler_histogram(
         result_set: The sweep's runs, keyed by distance, in place of `directory`.
         label: The sweep's name, as given to `ProfilingExp.sweep(label=...)`, when
             `directory` holds more than one sweep.
-        scope: The quantity binned.
-        limits: `(low, high)` x-range applied to every subplot, so distances stay
-            directly comparable.
-        title: Draw the chip caption over the grid; pass `False` for a figure whose
-            caption is set in the surrounding text.
+        scope: The quantity binned: `"ler"`, or `"errors"` for the raw count of
+            logical errors.
+        limits: `(low, high)` x-axis range applied to every panel, so distances stay
+            directly comparable; `None` leaves that end on auto.
+        title: Draw the chip caption as the figure title; pass `False` for a figure
+            whose caption is set in the surrounding text.
         add_title: A note appended to the caption; the whole title when `title=False`.
         bins: Bins per histogram.
         dpi: The figure's dpi, which a saved file keeps.
