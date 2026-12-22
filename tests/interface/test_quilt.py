@@ -105,6 +105,34 @@ def test_seams_derive_from_their_endpoints(quilt):
     assert all(c.noise.p == 0.03 for c in quilt.seam_couplers)
 
 
+@pytest.mark.parametrize(
+    "rerate",
+    [
+        lambda q: q.set_noise_map({s.loc: 0.01 + 0.001 * s.loc[0] for s in q.qubits}),
+        lambda q: q.generate_noise(RandomUniform((0.001, 0.01), seed=1)),
+    ],
+    ids=["set_noise_map", "generate_noise"],
+)
+def test_seams_and_modules_keep_their_own_modes_when_site_rates_change(quilt, rerate):
+    """Seams follow the quilt's mode and module couplers their module's, so new site
+    rates re-derive both under their own mode rather than leaving either stale or
+    forcing the seam mode onto the modules."""
+    quilt.derive_seam_noise("max")
+    assert quilt.spec.coupler_mode == "max"
+    assert not quilt.has_independent_couplers
+
+    rerate(quilt)
+
+    assert all(m.spec.coupler_mode == "mean" for m in quilt.modules)
+    for c in quilt.seam_couplers:
+        assert c.noise.p == pytest.approx(max(quilt.loc(e).noise.p for e in c.ends))
+    for m_offset, module in quilt.module_map.items():
+        for c in module.couplers:
+            ends = [(x + m_offset[0], y + m_offset[1]) for x, y in c.ends]
+            expected = sum(quilt.loc(e).noise.p for e in ends) / 2
+            assert c.noise.p == pytest.approx(expected)
+
+
 def test_generate_seam_noise_touches_only_seams(quilt):
     quilt.generate_uniform_noise(0.01)
     quilt.generate_seam_noise(Uniform(0.05))

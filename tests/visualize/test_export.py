@@ -102,7 +102,7 @@ class TestExportProfiling:
         assert path == tmp_path / "profiling.html"
 
     def test_export_html_requires_results_kwarg(self, tmp_path, profiling_exp):
-        with pytest.raises(AttributeError, match="results"):
+        with pytest.raises(TypeError, match="results"):
             export_html(profiling_exp, tmp_path / "profiling.html")
 
     def test_stats_include_chip_tile_and_experiment(

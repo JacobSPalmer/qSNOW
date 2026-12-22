@@ -196,7 +196,7 @@ def scaling_summary(
                     "max": lers.max(),
                     "mean": lers.mean(),
                     "zero_error_placements": int(np.sum(run.error_counts == 0)),
-                    "step_lambda": steps.get(d),
+                    "step_lambda": steps.get(d, math.nan),
                     "lambda_fit": fit.value if fit else math.nan,
                     "lambda_low": fit.low if fit else math.nan,
                     "lambda_high": fit.high if fit else math.nan,

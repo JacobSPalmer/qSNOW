@@ -217,11 +217,17 @@ class Chip(Grid):
         return not all(self._follows_endpoints(c) for c in self.couplers)
 
     def _follows_endpoints(self, coupler: Coupler) -> bool:
-        """Whether `coupler` still has the rate its endpoints give it under the mode."""
+        """Whether `coupler` still has the rate its endpoints give it under its mode."""
         # isclose, not ==, so rates that round-tripped through JSON still match.
-        return isclose(
-            coupler.noise.p, self._endpoint_rate(coupler, self.spec.coupler_mode)
-        )
+        return isclose(coupler.noise.p, self._followed_rate(coupler))
+
+    def _coupler_mode(self, coupler: Coupler) -> CouplerMode:
+        """The mode by which `coupler` follows its endpoints."""
+        return self.spec.coupler_mode
+
+    def _followed_rate(self, coupler: Coupler) -> float:
+        """The rate `coupler` takes from its endpoints under its own mode."""
+        return self._endpoint_rate(coupler, self._coupler_mode(coupler))
 
     @property
     def tile_map(self) -> Dict[Coord, LogicalTile]:
@@ -269,7 +275,7 @@ class Chip(Grid):
         following = [c for c in self.couplers if self._follows_endpoints(c)]
         self._write_site_rates(noise_map)
         for coupler in following:
-            coupler.noise.p = self._endpoint_rate(coupler, self.spec.coupler_mode)
+            coupler.noise.p = self._followed_rate(coupler)
         self._clear_noise_model()
 
     def _write_site_rates(
@@ -322,9 +328,10 @@ class Chip(Grid):
     ) -> None:
         """Give every site the landscape `dist` produces and record it as the recipe.
 
-        Couplers are then re-derived from their endpoints with the chip's current mode,
-        so a coupler rate is never left stale behind the site rates it was derived from.
-        Apply `generate_coupler_noise` afterwards for couplers of their own.
+        Couplers are then re-derived from their endpoints, each under its own mode (on a
+        quilt, a module's coupler follows its module and a seam the quilt), so a coupler
+        rate is never left stale behind the site rates it was derived from. Apply
+        `generate_coupler_noise` afterwards for couplers of their own.
 
         Args:
             dist: The site landscape.
@@ -335,7 +342,9 @@ class Chip(Grid):
             dist = replace(dist, seed=seed)
         self.set_noise_map(dist.sites(self))
         self.spec.noise_model = dist
-        self.derive_coupler_noise(self.spec.coupler_mode)
+        for c in self.couplers:
+            c.noise.p = self._followed_rate(c)
+        self._clear_coupler_model()
 
     def generate_coupler_noise(
         self,

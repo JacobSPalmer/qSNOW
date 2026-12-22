@@ -218,7 +218,7 @@ def export_html(
     title: Optional[str] = None,
     label: Optional[str] = None,
     include_plotlyjs: Union[bool, str] = True,
-    **kwargs,
+    results: Optional[ResultsLike] = None,
 ) -> Path:
     """Write a standalone interactive HTML page for a qSNOW object and return its path.
 
@@ -235,10 +235,11 @@ def export_html(
         label: Names the default file in place of the chip's size.
         include_plotlyjs: How the page carries plotly.js, as plotly's
             `Figure.to_html` takes it: `True` embeds it, `"cdn"` links it.
-        **kwargs: Passed on to the exporter; a `ProfilingExp` needs `results`.
+        results: The results to show, required for a `ProfilingExp`: a persisted
+            `ExperimentResults` record or the dict `ProfilingExp.run()` returns.
 
     Raises:
-        AttributeError: If `obj` is a `ProfilingExp` and no `results` are given.
+        TypeError: If `obj` is a `ProfilingExp` and no `results` are given.
         NotImplementedError: If `obj` is neither a `Chip` nor a `ProfilingExp`.
     """
     # deferred import: qsnow.helpers.serialize imports the experiment stack,
@@ -248,10 +249,10 @@ def export_html(
 
     match obj:
         case ProfilingExp():
-            results = kwargs.pop("results", None)
             if not results:
-                raise AttributeError(
-                    "The experiment result must be explicitly passed as keyword arguement `results`"
+                raise TypeError(
+                    "export_html needs the experiment's results to export a "
+                    "ProfilingExp: pass them as `results=`."
                 )
             return export_profiling(
                 obj,
@@ -261,7 +262,6 @@ def export_html(
                 title=title,
                 label=label,
                 include_plotlyjs=include_plotlyjs,
-                **kwargs,
             )
         case Chip():
             return export_chip(
@@ -271,7 +271,6 @@ def export_html(
                 title=title,
                 label=label,
                 include_plotlyjs=include_plotlyjs,
-                **kwargs,
             )
         case _:
             raise NotImplementedError(
@@ -288,7 +287,6 @@ def export_profiling(
     title: Optional[str] = None,
     label: Optional[str] = None,
     include_plotlyjs: Union[bool, str] = True,
-    **kwargs,
 ) -> Path:
     """Write a standalone interactive HTML page for `ProfilingExp` results.
 
@@ -305,7 +303,6 @@ def export_profiling(
         label: Names the default file in place of the chip's size.
         include_plotlyjs: How the page carries plotly.js, as plotly's
             `Figure.to_html` takes it: `True` embeds it, `"cdn"` links it.
-        **kwargs: Accepted for `export_html` and ignored.
 
     Returns:
         The path the page was written to.

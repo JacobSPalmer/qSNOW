@@ -142,7 +142,7 @@ def run_and_serialize_profiling_experiment(
 
 
 def save_configuration(
-    args: dict, chip: Chip, name: str, directory: Optional[PathLike] = None
+    args: dict, chip: Chip, directory: Optional[PathLike] = None
 ) -> Path:
     """Write `args` as an `@<name>.txt` file that reruns the sweep exactly.
 
@@ -153,7 +153,6 @@ def save_configuration(
         args: The parsed command-line arguments, by flag name. Its `name` entry is the
             file's stem; `name` and `command` are popped from it.
         chip: The chip the sweep ran on.
-        name: Not read; the stem comes from `args`.
         directory: Where to write the file; defaults to the data root.
 
     Returns:
@@ -398,7 +397,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         type=bool_flag,
         required=False,
         default=False,
-        help="Exports the command arguements to a reusable <name>_config.txt file that can be used to identically run the experiment.",
+        help="Exports the command arguments to a reusable <name>.txt file that can be used to identically run the experiment.",
     )
     profile.add_argument(
         "--chip",
@@ -472,7 +471,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         keep_noise=bool(args.chip),
     )
     if args.save_config:
-        save_configuration(vars(args), chip, args.name, args.directory)
+        save_configuration(vars(args), chip, args.directory)
 
 
 if __name__ == "__main__":

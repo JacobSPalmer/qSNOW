@@ -207,7 +207,7 @@ class TestSaveConfiguration:
             "correlation": 0.6,
             "max_errors": None,
         }
-        save_configuration(dict(args), chip, "cfg", tmp_path / "data")
+        save_configuration(dict(args), chip, tmp_path / "data")
 
         text = (tmp_path / "data" / "cfg.txt").read_text().split()
         assert text[text.index("--seed") + 1] == str(chip.spec.noise_model.seed)
@@ -229,7 +229,7 @@ class TestSaveConfiguration:
         chip = _run(Chip(5, 5), tmp_path, seed=1)
 
         save_configuration(
-            {"name": "cfg", "distances": [3, 5, 7]}, chip, "cfg", tmp_path / "data"
+            {"name": "cfg", "distances": [3, 5, 7]}, chip, tmp_path / "data"
         )
 
         lines = (tmp_path / "data" / "cfg.txt").read_text().splitlines()
@@ -239,9 +239,7 @@ class TestSaveConfiguration:
     def test_scalar_flags_write_a_single_line(self, tmp_path):
         chip = _run(Chip(5, 5), tmp_path, seed=1)
 
-        save_configuration(
-            {"name": "cfg", "shots": 200_000}, chip, "cfg", tmp_path / "data"
-        )
+        save_configuration({"name": "cfg", "shots": 200_000}, chip, tmp_path / "data")
 
         lines = (tmp_path / "data" / "cfg.txt").read_text().splitlines()
         assert lines[lines.index("--shots") + 1] == "200000"

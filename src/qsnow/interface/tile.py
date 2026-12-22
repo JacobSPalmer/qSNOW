@@ -392,7 +392,8 @@ class LogicalTile(Grid):
         from the base circuit. The chip's `tiles` list is left as it is; remove a placed
         tile with `Chip.pop_tile` or `Chip.remove_tile`, which call this.
         """
-        self._scrub_qubits()
+        if self.initialized():
+            self._scrub_qubits()
         # A reset tile holds no chip qubits, so a re-placement transfers no statuses.
         # TODO - remove _c2i as a property and just use extract_c2i_map when necessary. It could technically save time to not have to remake the map everytime but
         #       it's hardly being used as is except just to keep track of updating it when necessary so lil bit of a headache for no purpose as is

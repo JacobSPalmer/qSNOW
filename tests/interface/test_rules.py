@@ -81,6 +81,22 @@ class TestRuleset:
 
         assert ruleset.rules == [second, first]
 
+    @pytest.mark.parametrize("existing", [0, 1])
+    def test_add_rule_at_the_end_index_appends(self, existing):
+        ruleset = Ruleset([InjectionRule("R", "all_qubits")] * existing)
+        rule = InjectionRule("H", "any")
+
+        ruleset.add_rule(rule, priority_index=existing)
+
+        assert ruleset.rules[-1] is rule
+
+    @pytest.mark.parametrize("index", [-1, 2])
+    def test_add_rule_out_of_range_raises(self, index):
+        with pytest.raises(ValueError):
+            Ruleset([InjectionRule("R", "all_qubits")]).add_rule(
+                InjectionRule("H", "any"), priority_index=index
+            )
+
     def test_add_and_list_rules(self):
         ruleset = Ruleset(injection_rules=[])
         rule = InjectionRule(

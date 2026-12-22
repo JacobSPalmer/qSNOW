@@ -266,9 +266,20 @@ class QuiltedChip(Chip):
         return stats
 
     def derive_seam_noise(self, mode: CouplerMode = "mean") -> None:
-        """Set every seam rate from its two endpoints by `mode` (mean, max, min)."""
+        """Set every seam rate from its two endpoints by `mode` (mean, max, min).
+
+        The mode is recorded as the quilt's `spec.coupler_mode`, which the seams follow;
+        the couplers inside each module follow their own module's mode.
+        """
+        self.spec.coupler_mode = mode
         for c in self.seam_couplers:
             c.noise.p = self._endpoint_rate(c, mode)
+
+    def _coupler_mode(self, coupler: Coupler) -> CouplerMode:
+        if coupler.ends in self._seams:
+            return self.spec.coupler_mode
+        module, _ = self.locate(coupler.ends[0])
+        return module.spec.coupler_mode
 
     def generate_seam_noise(
         self, dist: NoiseDistribution, *, correlation: Optional[float] = None

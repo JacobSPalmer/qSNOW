@@ -662,9 +662,10 @@ class Ruleset:
         """Insert `injection_rule` at `priority_index`, or append it when None.
 
         Raises:
-            ValueError: If `priority_index` is not the index of an existing rule.
+            ValueError: If `priority_index` is outside `0` to `len(rules)`; the upper
+                end appends, as None does.
         """
-        if not (self._validate_rule_index(priority_index)):
+        if not (self._validate_rule_index(priority_index, inserting=True)):
             raise ValueError(
                 f"Priority index {priority_index} is out of range for "
                 f"{len(self._rules)} rules; leave it as None to add the rule last."
@@ -687,9 +688,12 @@ class Ruleset:
             )
         return self._rules.pop(priority_index)
 
-    def _validate_rule_index(self, index: Optional[int]) -> bool:
+    def _validate_rule_index(
+        self, index: Optional[int], *, inserting: bool = False
+    ) -> bool:
         # `is None`, not truthiness: index 0 is the highest priority, not "no index".
-        return index is None or 0 <= index < len(self._rules)
+        # An insertion may also land one past the last rule.
+        return index is None or 0 <= index < len(self._rules) + inserting
 
     # ------------------------------------------------------------------
     # Misc.

@@ -420,6 +420,13 @@ class TestResetAndConstruction:
         assert tile.initialized() is False
         assert all(not q.is_active() for q in qubits)
 
+    def test_reset_of_an_unplaced_tile_is_safe(self, two_qubit_circuit):
+        tile = LogicalTile(two_qubit_circuit)
+
+        tile.reset()
+
+        assert tile.initialized() is False
+
     @pytest.mark.parametrize("x_buffer,y_buffer", [(-1, 1), (1, -1)])
     def test_negative_buffer_rejected(self, two_qubit_circuit, x_buffer, y_buffer):
         with pytest.raises(ValueError):
